@@ -105,8 +105,14 @@ jobs:
         run: |
           set -eu
           title="AutoByteus Tailscale"
-          [ "$PROGRAM" = "autobyteus-vpn" ] && title="AutoByteus VPN"
+          flags=()
+          if [ "$PROGRAM" = "autobyteus-vpn" ]; then
+            title="AutoByteus VPN"
+            # The repository's "Latest" release stays the Tailscale program's.
+            flags+=(--latest=false)
+          fi
+          flags+=(--title "$title $VERSION")
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "$TAG"
-          gh release create "$TAG" "$RUNNER_TEMP"/release/* --title "$title $VERSION" \
+          gh release create "$TAG" "$RUNNER_TEMP"/release/* "${flags[@]}" \
             --notes "The $title program $VERSION for darwin-arm64, darwin-x64, linux-x64, linux-arm64 and win32-x64. Checksums: SHA256SUMS. Third-party notices are in each archive."
