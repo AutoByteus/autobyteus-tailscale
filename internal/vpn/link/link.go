@@ -45,11 +45,14 @@ type Joined struct {
 const (
 	RefusedUsed    = "used"
 	RefusedExpired = "expired"
+	// RefusedOtherDevice: the code renews another computer than the one that asks. It stays unused.
+	RefusedOtherDevice = "otherDevice"
 )
 
-// Refused answers Join for a code that can no longer be used.
+// Refused answers Join for a code that this computer cannot use.
 type Refused struct {
 	Code string `json:"code"`
+	Name string `json:"name,omitempty"` // with RefusedOtherDevice: the computer the code is for
 }
 
 // Hello opens a joined computer's session.

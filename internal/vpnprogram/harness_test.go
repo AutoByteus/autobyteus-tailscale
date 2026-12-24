@@ -64,6 +64,30 @@ type surroundings struct {
 	mu     sync.Mutex
 	public netip.Addr
 	failed bool
+	asked  int
+	held   chan struct{}
+}
+
+// lookups is how often the program has asked for the public address.
+func (s *surroundings) lookups() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asked
+}
+
+// hold makes the lookups asked from now on wait until release is called. Their answer is the address set when they are
+// asked.
+func (s *surroundings) hold() (release func()) {
+	held := make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.held = held
+	return func() {
+		s.mu.Lock()
+		s.held = nil
+		s.mu.Unlock()
+		close(held)
+	}
 }
 
 func (s *surroundings) set(public string) {
@@ -75,13 +99,22 @@ func (s *surroundings) set(public string) {
 	}
 }
 
-func (s *surroundings) lookup(context.Context) (netip.Addr, error) {
+func (s *surroundings) lookup(ctx context.Context) (netip.Addr, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.failed || !s.public.IsValid() {
+	s.asked++
+	public, failed, held := s.public, s.failed, s.held
+	s.mu.Unlock()
+	if held != nil {
+		select {
+		case <-held:
+		case <-ctx.Done():
+			return netip.Addr{}, ctx.Err()
+		}
+	}
+	if failed || !public.IsValid() {
 		return netip.Addr{}, fmt.Errorf("no service")
 	}
-	return s.public, nil
+	return public, nil
 }
 
 func testConfig(t testing.TB, dir, socket string, outside *surroundings) Config {
@@ -90,7 +123,7 @@ func testConfig(t testing.TB, dir, socket string, outside *surroundings) Config 
 		logf = t.Logf
 	}
 	return Config{StateDir: dir, CallerSocket: socket, Version: "test", Logf: logf, NewBind: tunneltest.NewBind,
-		Lookup: outside.lookup, LookEvery: 200 * time.Millisecond,
+		Lookup:  outside.lookup,
 		Resolve: func(context.Context, string) (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil },
 		// The computer's real interfaces must not decide a test.
 		OwnAddresses: func() []netip.Addr { return nil }}
@@ -405,6 +438,20 @@ type computer struct {
 	*running
 	dir  string
 	node *node
+	told map[string]any // the latest report of its server part
+}
+
+// tell sends a report as the server part does: it is also what starts the program's look at the public address.
+func (c *computer) tell(report map[string]any) {
+	c.t.Helper()
+	c.told = report
+	c.report()
+}
+
+// report sends the latest report again, as the server part does every 60 s.
+func (c *computer) report() {
+	c.t.Helper()
+	c.do("localHost", c.told)
 }
 
 func startComputer(t *testing.T, name string, outside *surroundings, change ...func(*Config)) *computer {
@@ -415,7 +462,7 @@ func startComputer(t *testing.T, name string, outside *surroundings, change ...f
 		each(&config)
 	}
 	c.running = startProgram(t, config)
-	c.do("localHost", map[string]any{"name": name, "runsInContainer": false, "localNetwork": nil})
+	c.tell(map[string]any{"name": name, "runsInContainer": false, "localNetwork": nil})
 	return c
 }
 

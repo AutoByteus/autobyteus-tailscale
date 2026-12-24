@@ -34,6 +34,7 @@ type Refusal struct {
 	Code   string `json:"refused"`
 	Server string `json:"server,omitempty"`
 	Port   uint16 `json:"port,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 func (r Refusal) Error() string { return "refused: " + r.Code }

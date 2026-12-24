@@ -8,8 +8,6 @@ import (
 	"net/netip"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
-
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/codes"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/link"
@@ -23,7 +21,7 @@ type Env struct {
 	// Dir is the state folder.
 	Dir string
 	// NewBind makes the UDP socket; nil is the system's.
-	NewBind func() conn.Bind
+	NewBind func() tunnel.Bind
 	// Resolve gives the address of a server's domain name.
 	Resolve func(ctx context.Context, name string) (netip.Addr, error)
 	// ServeNode serves this computer's private address: each connection's caller is the machine at its address.
@@ -106,7 +104,7 @@ func (e *Env) reach(ctx context.Context, through *tunnel.Tunnel, serverKey wgkey
 
 // Join asks the code's server to take this computer, which will have the given key and name. It tries the server's
 // public address, then its local one, and returns the membership to save. Refusals: CODE_EXPIRED, CODE_USED,
-// NO_ANSWER.
+// CODE_OTHER, NO_ANSWER.
 func Join(ctx context.Context, env Env, code codes.JoinCode, key wgkey.Key, name string) (*state.Member, error) {
 	env.defaults()
 	if env.Now().After(code.Expires) {
@@ -143,8 +141,11 @@ func Join(ctx context.Context, env Env, code codes.JoinCode, key wgkey.Key, name
 			return &state.Member{ID: said.ID, Name: name, PrivateKey: key, IP: said.IP, Server: state.ServerInfo{Name: code.ServerName,
 				PublicKey: code.ServerKey, Address: code.Address, Port: code.Port, LocalAddress: local}}, nil
 		case link.Refused:
-			if said.Code == link.RefusedUsed {
+			switch said.Code {
+			case link.RefusedUsed:
 				return nil, vpn.Refuse("CODE_USED")
+			case link.RefusedOtherDevice:
+				return nil, vpn.Refusal{Code: "CODE_OTHER", Name: vpn.CleanName(said.Name)}
 			}
 			return nil, vpn.Refuse("CODE_EXPIRED")
 		}

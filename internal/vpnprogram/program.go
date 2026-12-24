@@ -17,8 +17,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
-
 	"github.com/AutoByteus/autobyteus-tailscale/internal/callersocket"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/control"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/handover"
@@ -28,6 +26,7 @@ import (
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/member"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/server"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/state"
+	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/tunnel"
 )
 
 // Config is one run of the program.
@@ -39,13 +38,12 @@ type Config struct {
 	Logf func(string, ...any)
 
 	// The surroundings. A zero value is the real one; tests stay on 127.0.0.1 and ask nothing outside.
-	NewBind      func() conn.Bind
+	NewBind      func() tunnel.Bind
 	Lookup       address.Lookup
 	Updates      *http.Client
 	ProviderURL  func(provider, updateAddress string) (string, bool)
 	Resolve      func(ctx context.Context, name string) (netip.Addr, error)
 	OwnAddresses func() []netip.Addr
-	LookEvery    time.Duration
 }
 
 // relayNetwork is the network the relay serves.
@@ -167,7 +165,7 @@ func (p *program) roles() (*server.Server, *member.Member) {
 func (p *program) serverEnv() server.Env {
 	return server.Env{Dir: p.config.StateDir, NewBind: p.config.NewBind, Lookup: p.config.Lookup, Updates: p.config.Updates,
 		UserAgent: "AutoByteus VPN/" + p.config.Version, ProviderURL: p.config.ProviderURL, OwnAddresses: p.config.OwnAddresses,
-		ServeNode: p.serveNode, LookEvery: p.config.LookEvery, Logf: p.config.Logf}
+		ServeNode: p.serveNode, Logf: p.config.Logf}
 }
 
 func (p *program) memberEnv() member.Env {

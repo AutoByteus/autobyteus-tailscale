@@ -186,6 +186,10 @@ func TestAChangedAddressIsTakenAtHomeOnly(t *testing.T) {
 	if Seen(s, at("gw_2", "198.51.100.4")) || *s.Address != "203.0.113.7" || *s.Home.PublicAddress != "203.0.113.7" {
 		t.Fatalf("%+v", s)
 	}
+	// Nor while the network is unknown, when a home network is known.
+	if Seen(s, at("", "198.51.100.4")) || *s.Address != "203.0.113.7" || *s.Home.PublicAddress != "203.0.113.7" {
+		t.Fatalf("%+v", s)
+	}
 	// An entered address stays; the home's address is still renewed.
 	s = server(state.AddressEntered)
 	s.Address = text("home.example.com")
@@ -217,11 +221,32 @@ func TestWhenToAskAndWhenToTellTheProvider(t *testing.T) {
 	if UpdateDue(s, at("gw_1", "203.0.113.7")) || !UpdateDue(s, at("gw_1", "203.0.113.99")) {
 		t.Fatal("only a changed address is sent")
 	}
-	if UpdateDue(s, at("gw_2", "198.51.100.4")) || UpdateDue(s, at("gw_1", "")) {
+	if UpdateDue(s, at("gw_2", "198.51.100.4")) || UpdateDue(s, at("", "198.51.100.4")) || UpdateDue(s, at("gw_1", "")) {
 		t.Fatal("not from away, and not an unknown address")
 	}
 	s.DomainUpdate.Refused = true
 	if UpdateDue(s, at("gw_1", "203.0.113.99")) {
 		t.Fatal("a refused update is not sent again")
+	}
+}
+
+func TestTheSavedAddressIsTheHomeNetworksOrElseTheFoundOne(t *testing.T) {
+	found := server(state.AddressFound)
+	found.Home = home("gw_1", "203.0.113.50")
+	entered := server(state.AddressEntered)
+	entered.Address = text("home.example.com")
+	noHome := server(state.AddressFound)
+	noHome.Home = nil
+	unnamed := server(state.AddressEntered)
+	unnamed.Home = home("", "203.0.113.50")
+	never := server(state.AddressFound)
+	never.Home = home("gw_1", "")
+	for i, each := range []struct {
+		server *state.Server
+		want   string
+	}{{found, "203.0.113.50"}, {entered, "203.0.113.7"}, {noHome, "203.0.113.7"}, {unnamed, ""}, {never, ""}} {
+		if got := Saved(each.server); got != each.want {
+			t.Fatalf("case %d: %q, not %q", i, got, each.want)
+		}
 	}
 }

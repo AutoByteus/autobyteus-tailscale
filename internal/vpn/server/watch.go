@@ -58,7 +58,8 @@ func (s *Server) noteLocked(peers map[wgkey.Key]tunnel.PeerStatus) {
 			if peer.LastHandshake.After(s.seen[device.ID]) {
 				s.seen[device.ID] = peer.LastHandshake
 			}
-			if peer.Endpoint.IsValid() && fromOutside(peer.Endpoint.Addr()) && (s.file.OutsidePort == nil || *s.file.OutsidePort != s.file.Port) {
+			if peer.Endpoint.IsValid() && fromOutside(peer.Endpoint.Addr()) && s.reachedPortLocked(peer.LastHandshake) &&
+				(s.file.OutsidePort == nil || *s.file.OutsidePort != s.file.Port) {
 				port := s.file.Port
 				s.file.OutsidePort, changed = &port, true
 			}
@@ -71,6 +72,12 @@ func (s *Server) noteLocked(peers map[wgkey.Key]tunnel.PeerStatus) {
 	if changed {
 		s.saveLogged()
 	}
+}
+
+// reachedPortLocked says whether a handshake reached the present port: not one made while the server still listened on
+// another.
+func (s *Server) reachedPortLocked(handshake time.Time) bool {
+	return s.listensOn == s.file.Port && handshake.After(s.listensSince)
 }
 
 var carrierGrade = netip.MustParsePrefix("100.64.0.0/10")

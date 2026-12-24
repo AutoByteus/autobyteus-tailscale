@@ -23,7 +23,8 @@ type Server struct {
 	ctx   context.Context
 	stop  context.CancelFunc
 	loops sync.WaitGroup
-	kick  chan struct{} // look at the public address now
+	// reports holds that the server part reported since the public address was last looked at.
+	reports chan struct{}
 
 	// telling keeps the messages to the joined computers in the order of the changes they report.
 	telling sync.Mutex
@@ -32,7 +33,12 @@ type Server struct {
 	file *state.Server
 	host vpn.Host
 	// tunnel is nil while the UDP port is taken.
-	tunnel   *tunnel.Tunnel
+	tunnel *tunnel.Tunnel
+	// listensOn is the UDP port the tunnel listens on, since listensSince. A handshake made before that moment reached
+	// another port.
+	listensOn    uint16
+	listensSince time.Time
+
 	downSink context.CancelFunc // ends what listens in the tunnel
 	links    map[string]*session
 	moving   map[string]time.Time // computers that have not confirmed a change yet, until when that is shown
@@ -40,23 +46,25 @@ type Server struct {
 	lastCode *issued
 	seen     map[string]time.Time // latest sign of life of a device
 	shook    map[string]time.Time // latest handshake with a device's present key
-	public   netip.Addr           // the public address last seen ...
-	publicOn string               // ... on this local network
-	silent   bool                 // the domain provider did not answer the last update
+	// public is the latest public address that counts, waiting one that is not the saved address and counts once the next
+	// report names its network. Each carries the network of the report it was looked up for.
+	public  address.Present
+	waiting address.Present
+	silent  bool // the domain provider did not answer the last update
 }
 
 func newServer(env Env, file *state.Server, host vpn.Host) *Server {
 	env.defaults()
 	ctx, stop := context.WithCancel(context.Background())
-	return &Server{env: env, ctx: ctx, stop: stop, kick: make(chan struct{}, 1), file: file, host: host,
+	return &Server{env: env, ctx: ctx, stop: stop, reports: make(chan struct{}, 1), file: file, host: host,
 		links: map[string]*session{}, moving: map[string]time.Time{}, invites: map[netip.Addr]*invite{},
 		seen: map[string]time.Time{}, shook: map[string]time.Time{}}
 }
 
-// Open runs the server of a saved file.
+// Open runs the server of a saved file. Nothing is looked up before the first report.
 func Open(env Env, file *state.Server, host vpn.Host) (*Server, error) {
 	s := newServer(env, file, host)
-	if err := s.start(true); err != nil {
+	if err := s.start(); err != nil {
 		s.Stop()
 		return nil, err
 	}
@@ -84,35 +92,22 @@ func Create(ctx context.Context, env Env, host vpn.Host, port int, public string
 	}
 	file := &state.Server{Role: state.RoleServer, ID: vpn.NewID("dev"), Name: host.Name, PrivateKey: key, Port: uint16(port), Devices: []state.Device{}}
 	s := newServer(env, file, host)
-	s.look(ctx)
+	if found, ok := s.look(ctx); ok {
+		s.public = found
+	}
 	s.setPublic(public)
 	if err := s.save(); err != nil {
 		return nil, err
 	}
-	if err := s.start(false); err != nil {
+	if err := s.start(); err != nil {
 		s.Stop()
 		return nil, err
 	}
 	return s, nil
 }
 
-// look asks for the public address and remembers it with the network it was seen on.
-func (s *Server) look(ctx context.Context) bool {
-	s.mu.Lock()
-	network := s.host.NetworkID()
-	s.mu.Unlock()
-	found, err := s.env.Lookup(ctx)
-	if err != nil {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.public, s.publicOn = found, network
-	return true
-}
-
 // start brings the tunnel up and starts watching. A taken port is not an error: it is the server's state.
-func (s *Server) start(lookAtOnce bool) error {
+func (s *Server) start() error {
 	s.mu.Lock()
 	err := s.openLocked()
 	s.mu.Unlock()
@@ -121,7 +116,7 @@ func (s *Server) start(lookAtOnce bool) error {
 	}
 	s.loops.Add(2)
 	go s.watch()
-	go s.keep(lookAtOnce)
+	go s.keep()
 	return nil
 }
 
@@ -139,6 +134,7 @@ func (s *Server) openLocked() error {
 	if s.tunnel != nil || s.ctx.Err() != nil {
 		return nil
 	}
+	since := time.Now() // the library stamps a handshake with the system's clock
 	opened, err := tunnel.Open(tunnel.Config{PrivateKey: s.file.PrivateKey, Address: vpn.ServerIP, ListenPort: s.file.Port,
 		Forward: true, Allow: allow, NewBind: s.env.NewBind, Logf: s.env.Logf})
 	if err != nil {
@@ -171,6 +167,7 @@ func (s *Server) openLocked() error {
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.tunnel, s.downSink, ready = opened, cancel, true
+	s.listensOn, s.listensSince = s.file.Port, since
 	if s.env.ServeNode != nil {
 		go s.env.ServeNode(ctx, node, s.machineAt)
 	}
@@ -248,11 +245,12 @@ func (s *Server) device(id string) *state.Device {
 	return nil
 }
 
-// LocalHost takes what the node knows of this computer now.
+// LocalHost takes a report of the server part: what the node knows of this computer now. It decides on an address that
+// waited for it, and starts a lookup when one is due.
 func (s *Server) LocalHost(host vpn.Host) {
 	s.mu.Lock()
-	moved := s.host.NetworkID() != host.NetworkID()
 	s.host = host
+	changed := s.confirmLocked(host.NetworkID())
 	name := vpn.CleanName(host.Name)
 	renamed := name != "" && name != s.file.Name
 	if renamed {
@@ -260,13 +258,11 @@ func (s *Server) LocalHost(host vpn.Host) {
 		s.saveLogged()
 	}
 	s.mu.Unlock()
-	if moved {
-		select {
-		case s.kick <- struct{}{}:
-		default:
-		}
+	select {
+	case s.reports <- struct{}{}:
+	default:
 	}
-	if renamed {
+	if renamed || changed {
 		s.tell()
 	}
 }

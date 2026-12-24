@@ -7,9 +7,8 @@ import (
 	"net/netip"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
-
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/address"
+	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/tunnel"
 )
 
 // Env is what the server needs of its surroundings.
@@ -17,7 +16,7 @@ type Env struct {
 	// Dir is the state folder.
 	Dir string
 	// NewBind makes the UDP socket; nil is the system's.
-	NewBind func() conn.Bind
+	NewBind func() tunnel.Bind
 	// Lookup asks for the public address.
 	Lookup address.Lookup
 	// Updates sends domain updates.
@@ -32,9 +31,9 @@ type Env struct {
 	// at its address.
 	ServeNode func(ctx context.Context, listener net.Listener, machineAt func(netip.Addr) (string, bool))
 	Now       func() time.Time
-	// LookEvery is how often the public address is looked at; ObserveEvery how often the devices are.
-	LookEvery, ObserveEvery time.Duration
-	Logf                    func(string, ...any)
+	// ObserveEvery is how often the devices are looked at.
+	ObserveEvery time.Duration
+	Logf         func(string, ...any)
 }
 
 func (e *Env) defaults() {
@@ -46,9 +45,6 @@ func (e *Env) defaults() {
 	}
 	if e.Now == nil {
 		e.Now = time.Now
-	}
-	if e.LookEvery == 0 {
-		e.LookEvery = time.Minute
 	}
 	if e.ObserveEvery == 0 {
 		e.ObserveEvery = time.Second

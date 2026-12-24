@@ -26,6 +26,10 @@ const mtu = 1420
 // ErrPortInUse says that the UDP port could not be opened.
 var ErrPortInUse = errors.New("the UDP port could not be opened")
 
+// Bind makes the interface's UDP socket. It is the WireGuard library's, named here so that no other package has to know
+// the library.
+type Bind = conn.Bind
+
 // Config is one interface.
 type Config struct {
 	PrivateKey wgkey.Key
@@ -38,7 +42,7 @@ type Config struct {
 	// Allow decides which packets of the peers are taken; nil takes all.
 	Allow func(Packet) bool
 	// NewBind makes the UDP sockets; nil is the system's, on all interfaces.
-	NewBind func() conn.Bind
+	NewBind func() Bind
 	Logf    func(string, ...any)
 }
 
@@ -63,7 +67,7 @@ type PeerStatus struct {
 type Tunnel struct {
 	device  *device.Device
 	stack   *netstack.Net
-	newBind func() conn.Bind
+	newBind func() Bind
 }
 
 // Open brings an interface up.
@@ -143,6 +147,10 @@ func (t *Tunnel) Peers() (map[wgkey.Key]PeerStatus, error) {
 			if seconds, err := strconv.ParseInt(value, 10, 64); err == nil && seconds > 0 {
 				status.LastHandshake = time.Unix(seconds, 0).UTC()
 			}
+		case "last_handshake_time_nsec": // follows the seconds
+			if nanos, err := strconv.ParseInt(value, 10, 64); err == nil && !status.LastHandshake.IsZero() {
+				status.LastHandshake = status.LastHandshake.Add(time.Duration(nanos))
+			}
 		}
 		peers[key] = status
 	}
@@ -153,7 +161,7 @@ func (t *Tunnel) Peers() (map[wgkey.Key]PeerStatus, error) {
 func (t *Tunnel) CanListen(port uint16) bool { return CanListen(t.newBind, port) }
 
 // CanListen says whether a UDP port is free, by opening it for a moment.
-func CanListen(newBind func() conn.Bind, port uint16) bool {
+func CanListen(newBind func() Bind, port uint16) bool {
 	if newBind == nil {
 		newBind = conn.NewDefaultBind
 	}

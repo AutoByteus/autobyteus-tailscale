@@ -24,18 +24,27 @@ type Domain struct {
 	Password      string `json:"password"`
 }
 
-// presentLocked is where this computer is, as far as it is known.
+// presentLocked is where this computer is, as far as it is known: with the latest address looked up on this network,
+// whether it counts yet or not.
 func (s *Server) presentLocked() address.Present {
+	if s.waiting.Public.IsValid() && s.waiting.NetworkID == s.host.NetworkID() {
+		return s.waiting
+	}
+	return s.countedLocked()
+}
+
+// countedLocked is where this computer is with the address that counts: the one that may be saved and sent.
+func (s *Server) countedLocked() address.Present {
 	now := address.Present{NetworkID: s.host.NetworkID()}
-	if s.publicOn == now.NetworkID {
-		now.Public = s.public
+	if s.public.NetworkID == now.NetworkID {
+		now.Public = s.public.Public
 	}
 	return now
 }
 
 // setPublic sets the address the owner gave, or the one found, and makes the present network the home.
 func (s *Server) setPublic(given string) {
-	now := s.presentLocked()
+	now := s.countedLocked()
 	found := ""
 	if now.Public.IsValid() {
 		found = now.Public.String()
@@ -90,27 +99,27 @@ func (s *Server) SetAddress(ctx context.Context, public string, port int, domain
 		}
 		domain = &complete
 	}
-	looked := s.look(ctx)
+	found, looked := s.look(ctx)
 
 	var lastSent string
 	silent := false
 	if domain != nil && looked {
-		s.mu.Lock()
-		now := s.presentLocked()
-		s.mu.Unlock()
-		if now.Public.IsValid() {
-			switch s.send(ctx, *domain, public, now.Public) {
-			case address.Updated:
-				lastSent = now.Public.String()
-			case address.Refused:
-				return vpn.Refuse("DOMAIN_REFUSED")
-			default:
-				silent = true
-			}
+		switch s.send(ctx, *domain, public, found.Public) {
+		case address.Updated:
+			lastSent = found.Public.String()
+		case address.Refused:
+			return vpn.Refuse("DOMAIN_REFUSED")
+		default:
+			silent = true
 		}
 	}
 
 	s.mu.Lock()
+	// The lookup made for a save counts at once, and ends the wait of an address found before it.
+	s.waiting = address.Present{}
+	if looked {
+		s.public = found
+	}
 	before := s.currentLocked()
 	moves := uint16(port) != s.file.Port
 	taken := moves && s.tunnel != nil && !s.tunnel.CanListen(uint16(port))
@@ -169,7 +178,9 @@ func (s *Server) move(port uint16) error {
 	if err := s.tunnel.SetListenPort(port); err != nil {
 		s.env.Logf("the VPN could not listen on UDP port %d: %v", port, err)
 		s.closeLocked()
+		return nil
 	}
+	s.listensOn, s.listensSince = port, time.Now()
 	return nil
 }
 

@@ -23,6 +23,26 @@ func Elsewhere(home *state.Home, now Present) bool {
 		now.Public.IsValid() && home.PublicAddress != nil && now.Public.String() != *home.PublicAddress
 }
 
+// OnHome says whether what was seen on a network may change what the server holds: it is the home network, or no home
+// network is known.
+func OnHome(home *state.Home, networkID string) bool {
+	return home == nil || home.NetworkID == "" || home.NetworkID == networkID
+}
+
+// Saved is the public address the server holds for its home, the one a looked-up address is compared with: the home
+// network's, or the found one when no home network is known. Empty while it holds none.
+func Saved(server *state.Server) string {
+	switch home := server.Home; {
+	case home != nil && home.NetworkID != "":
+		if home.PublicAddress != nil {
+			return *home.PublicAddress
+		}
+	case server.AddressSource == state.AddressFound && server.Address != nil:
+		return *server.Address
+	}
+	return ""
+}
+
 // Due says whether the public address is to be asked for: while the program keeps the address or a name current, and
 // while the computer is on another local network than its home.
 func Due(server *state.Server, networkID string) bool {
@@ -49,15 +69,15 @@ func AnyOld(server *state.Server) bool {
 	return false
 }
 
-// Seen takes what a successful look at the public address shows. It renews the home network's address, and takes a
-// changed address when the server's address is one it finds itself. Away from home it changes nothing. It reports
-// whether the address that codes carry changed.
+// Seen takes an address that counts. It renews the home network's address, and takes a changed address when the
+// server's address is one it finds itself. Anywhere but home it changes nothing. It reports whether the address that
+// codes carry changed.
 func Seen(server *state.Server, now Present) bool {
-	if !now.Public.IsValid() || Elsewhere(server.Home, now) {
+	if !now.Public.IsValid() || !OnHome(server.Home, now.NetworkID) {
 		return false
 	}
 	public := now.Public.String()
-	if home := server.Home; home != nil && home.NetworkID != "" && home.NetworkID == now.NetworkID {
+	if home := server.Home; home != nil && home.NetworkID != "" {
 		home.PublicAddress = &public
 	}
 	if server.AddressSource != state.AddressFound || (server.Address != nil && *server.Address == public) {
@@ -78,5 +98,5 @@ func Seen(server *state.Server, now Present) bool {
 func UpdateDue(server *state.Server, now Present) bool {
 	update := server.DomainUpdate
 	return update != nil && !update.Refused && server.Address != nil && now.Public.IsValid() &&
-		!Elsewhere(server.Home, now) && update.LastSent != now.Public.String()
+		OnHome(server.Home, now.NetworkID) && update.LastSent != now.Public.String()
 }

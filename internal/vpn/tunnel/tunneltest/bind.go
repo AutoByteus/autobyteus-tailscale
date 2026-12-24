@@ -13,7 +13,17 @@ import (
 // NewBind makes a WireGuard socket on 127.0.0.1.
 func NewBind() conn.Bind { return &bind{} }
 
+// NewBindShowing makes sockets on 127.0.0.1 that show every sender at this address, so that a test can have a device
+// that came from the public internet.
+func NewBindShowing(address netip.Addr) func() conn.Bind {
+	return func() conn.Bind { return &bind{shown: address} }
+}
+
+var loopback = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+
 type bind struct {
+	shown netip.Addr // not valid: senders are shown as they are
+
 	mu     sync.Mutex
 	socket *net.UDPConn
 }
@@ -33,6 +43,9 @@ func (b *bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 		n, from, err := socket.ReadFromUDPAddrPort(packets[0])
 		if err != nil {
 			return 0, net.ErrClosed
+		}
+		if b.shown.IsValid() {
+			from = netip.AddrPortFrom(b.shown, from.Port())
 		}
 		sizes[0], endpoints[0] = n, &conn.StdNetEndpoint{AddrPort: from}
 		return 1, nil
@@ -61,8 +74,12 @@ func (b *bind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
 	if socket == nil || !ok {
 		return net.ErrClosed
 	}
+	address := to.AddrPort
+	if address.Addr() == b.shown {
+		address = netip.AddrPortFrom(loopback, address.Port())
+	}
 	for _, buf := range bufs {
-		if _, err := socket.WriteToUDPAddrPort(buf, to.AddrPort); err != nil {
+		if _, err := socket.WriteToUDPAddrPort(buf, address); err != nil {
 			return err
 		}
 	}

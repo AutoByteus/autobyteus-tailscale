@@ -13,10 +13,12 @@ import (
 	"time"
 )
 
+// untilPage waits for the page to show something while the server part reports, here every 100 ms instead of 60 s.
 func untilPage(t *testing.T, c *computer, within time.Duration, check func(fields) bool) fields {
 	t.Helper()
 	var page fields
 	eventually(t, within, func() error {
+		c.report()
 		if page = c.do("page", nil); !check(page) {
 			return fmt.Errorf("%+v", page)
 		}
@@ -25,9 +27,18 @@ func untilPage(t *testing.T, c *computer, within time.Duration, check func(field
 	return page
 }
 
+// atHome reports that the computer is on this local network.
 func atHome(c *computer, network, address string) {
-	c.do("localHost", map[string]any{"name": "Home Mac", "runsInContainer": false,
+	c.tell(map[string]any{"name": "Home Mac", "runsInContainer": false,
 		"localNetwork": map[string]any{"id": network, "address": address}})
+}
+
+// reports sends the latest report a few times, a moment apart, so that each lookup is answered before the next one.
+func reports(c *computer, times int) {
+	for range times {
+		c.report()
+		time.Sleep(150 * time.Millisecond)
+	}
 }
 
 func TestNoPublicAddressUntilOneIsFound(t *testing.T) {
@@ -107,12 +118,12 @@ func TestAnotherNetworkAndThePlacement(t *testing.T) {
 	}
 	// A look that fails there keeps the answer.
 	outside.set("")
-	time.Sleep(600 * time.Millisecond)
+	reports(home, 3)
 	if page := home.do("page", nil); page.problem() != "anotherNetwork" {
 		t.Fatalf("%+v", page)
 	}
 	// An unknown network never means "another".
-	home.do("localHost", map[string]any{"name": "Home Mac", "localNetwork": nil})
+	home.tell(map[string]any{"name": "Home Mac", "localNetwork": nil})
 	if page := home.do("page", nil); page.problem() != "" {
 		t.Fatalf("%+v", page)
 	}
@@ -130,7 +141,7 @@ func TestAnotherNetworkAndThePlacement(t *testing.T) {
 	if page := home.do("page", nil); page.Placement != "cloud" {
 		t.Fatalf("%+v", page)
 	}
-	home.do("localHost", map[string]any{"name": "Home Mac", "runsInContainer": true, "localNetwork": nil})
+	home.tell(map[string]any{"name": "Home Mac", "runsInContainer": true, "localNetwork": nil})
 	if page := home.do("page", nil); page.Placement != "container" {
 		t.Fatalf("%+v", page)
 	}
@@ -211,7 +222,7 @@ func TestKeepingADomainNameCurrent(t *testing.T) {
 	if last := named.requests()[sent-1]; last != "home.example.com 127.0.0.1 right-word" {
 		t.Fatal(last)
 	}
-	time.Sleep(600 * time.Millisecond)
+	reports(home, 3)
 	if len(named.requests()) != sent {
 		t.Fatalf("an unchanged address is not sent again: %v", named.requests())
 	}
@@ -235,7 +246,7 @@ func TestKeepingADomainNameCurrent(t *testing.T) {
 	untilPage(t, home, 5*time.Second, func(p fields) bool { return p.problem() == "domainRefused" })
 	sent = len(named.requests())
 	outside.set("127.0.0.5")
-	time.Sleep(700 * time.Millisecond)
+	reports(home, 4)
 	if len(named.requests()) != sent {
 		t.Fatalf("%v", named.requests())
 	}

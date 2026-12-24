@@ -164,6 +164,12 @@ func (s *Server) admit(from netip.Addr, join link.Join) link.Message {
 		}
 		return nil
 	}
+	// One key, one row: a code made for a computer is not for one that has another row. It stays unused.
+	if target := s.device(invited.codeFor); target != nil {
+		if own := s.computerWith(join.PublicKey); own != nil && own != target {
+			return link.Refused{Code: link.RefusedOtherDevice, Name: target.Name}
+		}
+	}
 	device, err := s.enrolLocked(invited.codeFor, join)
 	if err != nil {
 		s.env.Logf("a computer could not join: %v", err)
@@ -176,16 +182,22 @@ func (s *Server) admit(from netip.Addr, join link.Join) link.Message {
 	return link.Joined{ID: device.ID, IP: device.IP}
 }
 
+// computerWith is the row of the computer that has this key.
+func (s *Server) computerWith(key wgkey.Key) *state.Device {
+	for i := range s.file.Devices {
+		if s.file.Devices[i].Kind == state.KindComputer && s.file.Devices[i].PublicKey == key {
+			return &s.file.Devices[i]
+		}
+	}
+	return nil
+}
+
 // enrolLocked gives a computer its row: the one the code was made for, or the one that has this key already, or a new
 // one. A row keeps its id, name and address.
 func (s *Server) enrolLocked(codeFor string, join link.Join) (*state.Device, error) {
 	device := s.device(codeFor)
 	if device == nil {
-		for i := range s.file.Devices {
-			if s.file.Devices[i].Kind == state.KindComputer && s.file.Devices[i].PublicKey == join.PublicKey {
-				device = &s.file.Devices[i]
-			}
-		}
+		device = s.computerWith(join.PublicKey)
 	}
 	if device == nil {
 		name := vpn.CleanName(join.Name)
