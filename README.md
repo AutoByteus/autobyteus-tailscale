@@ -6,7 +6,7 @@ programs, with the same hand-over, relay and channel to their server parts:
 | Program | Extension | What it runs |
 | --- | --- | --- |
 | `autobyteus-tailscale` | `private-network-tailscale` | a machine of the owner's Tailscale network |
-| `autobyteus-vpn` | `private-network-autobyteus` | the owner's own WireGuard VPN: its server, or a computer that joined it |
+| `autobyteus-vpn` | `private-network-autobyteus` | the owner's own VPN, with WireGuard inside: its server, or a computer that joined it |
 
 Releases, building and third-party software are at the end.
 
