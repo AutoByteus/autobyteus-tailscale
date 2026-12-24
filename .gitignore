@@ -1,4 +1,6 @@
 /autobyteus-tailscale
 /autobyteus-tailscale.exe
+/autobyteus-vpn
+/autobyteus-vpn.exe
 /dist/
 *.test

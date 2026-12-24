@@ -1,7 +1,8 @@
 name: CI
 
-# Every change: vet, format, the tests (the whole program against Tailscale's in-process test control included) on
-# macOS, Linux and Windows (the named-pipe hand-over), and a build of every released platform.
+# Every change: vet, format, the tests (the whole Tailscale program against Tailscale's in-process test control, and the
+# whole VPN program on 127.0.0.1, included) on macOS, Linux and Windows (the named-pipe hand-over), and a build of
+# both programs for every released platform.
 
 on:
   push:
@@ -47,4 +48,5 @@ jobs:
           set -eu
           for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64; do
             CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -tags ts_omit_logtail,ts_omit_peerapiserver -o /dev/null ./cmd/autobyteus-tailscale
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -o /dev/null ./cmd/autobyteus-vpn
           done

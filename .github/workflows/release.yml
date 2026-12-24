@@ -1,15 +1,22 @@
 name: Release
 
-# Builds the program for every AutoByteus platform from one exact commit, with its third-party notices and
+# Builds one of the two programs for every AutoByteus platform from one exact commit, with its third-party notices and
 # SHA256SUMS. Always uploaded as this run's artifacts (a test build); tagged and published as a GitHub Release only
-# when `publish` is set. A release is published only on the founder's word. The Tailscale extension's signed
-# catalog entry pins each archive's sha256.
+# when `publish` is set. A release is published only on the founder's word. The program's extension pins each
+# archive's sha256. The tags are v<version> for autobyteus-tailscale and vpn-v<version> for autobyteus-vpn.
 
 on:
   workflow_dispatch:
     inputs:
+      program:
+        description: "Which program"
+        required: true
+        type: choice
+        options:
+          - autobyteus-tailscale
+          - autobyteus-vpn
       version:
-        description: "Program version, x.y.z (the tag is vx.y.z)"
+        description: "Program version, x.y.z (the tag is vx.y.z, or vpn-vx.y.z for autobyteus-vpn)"
         required: true
         type: string
       publish:
@@ -22,21 +29,30 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ inputs.version }}
+  group: release-${{ inputs.program }}-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build ${{ inputs.version }}
+    name: Build ${{ inputs.program }} ${{ inputs.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      PROGRAM: ${{ inputs.program }}
       VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Name the tag
+        run: |
+          set -eu
+          case "$PROGRAM" in
+            autobyteus-vpn) echo "TAG=vpn-v$VERSION" >> "$GITHUB_ENV" ;;
+            autobyteus-tailscale) echo "TAG=v$VERSION" >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
       - name: Check the version and the tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -45,8 +61,8 @@ jobs:
           echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
           git fetch --tags origin
           if [ "${{ inputs.publish }}" = "true" ]; then
-            test -z "$(git tag -l "v$VERSION")"
-            ! gh release view "v$VERSION" >/dev/null 2>&1
+            test -z "$(git tag -l "$TAG")"
+            ! gh release view "$TAG" >/dev/null 2>&1
           fi
       - name: Test
         run: go test ./... -count=1 -timeout 20m
@@ -55,29 +71,31 @@ jobs:
           set -eu
           out="$RUNNER_TEMP/release"
           mkdir -p "$out"
+          tags=""
+          [ "$PROGRAM" = "autobyteus-tailscale" ] && tags="ts_omit_logtail,ts_omit_peerapiserver"
           for pair in darwin-arm64:darwin/arm64 darwin-x64:darwin/amd64 linux-x64:linux/amd64 linux-arm64:linux/arm64 win32-x64:windows/amd64; do
             platform="${pair%%:*}"; target="${pair#*:}"
             stage="$RUNNER_TEMP/stage/$platform"
             mkdir -p "$stage"
-            binary="autobyteus-tailscale"
-            [ "${target%/*}" = "windows" ] && binary="autobyteus-tailscale.exe"
-            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -tags ts_omit_logtail,ts_omit_peerapiserver \
-              -ldflags "-s -w -X main.version=$VERSION" -o "$stage/$binary" ./cmd/autobyteus-tailscale
+            binary="$PROGRAM"
+            [ "${target%/*}" = "windows" ] && binary="$PROGRAM.exe"
+            CGO_ENABLED=0 GOOS="${target%/*}" GOARCH="${target#*/}" go build -trimpath -tags "$tags" \
+              -ldflags "-s -w -X main.version=$VERSION" -o "$stage/$binary" "./cmd/$PROGRAM"
             go run ./tools/notices "$stage/$binary" > "$stage/THIRD_PARTY_NOTICES.txt"
             cp README.md "$stage/README.md"
-            name="autobyteus-tailscale-$VERSION-$platform"
+            name="$PROGRAM-$VERSION-$platform"
             if [ "${target%/*}" = "windows" ]; then
               (cd "$stage" && zip -qX "$out/$name.zip" "$binary" THIRD_PARTY_NOTICES.txt README.md)
             else
               tar -C "$stage" --owner=0 --group=0 --numeric-owner --mtime='2000-01-01 00:00:00Z' --sort=name -czf "$out/$name.tar.gz" "$binary" THIRD_PARTY_NOTICES.txt README.md
             fi
           done
-          (cd "$out" && sha256sum autobyteus-tailscale-* > SHA256SUMS)
+          (cd "$out" && sha256sum "$PROGRAM"-* > SHA256SUMS)
           cat "$out/SHA256SUMS"
       - name: Upload the build
         uses: actions/upload-artifact@v4
         with:
-          name: autobyteus-tailscale-${{ inputs.version }}
+          name: ${{ inputs.program }}-${{ inputs.version }}
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
       - name: Tag and publish
@@ -86,7 +104,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          git tag "v$VERSION" "$GITHUB_SHA"
-          git push origin "v$VERSION"
-          gh release create "v$VERSION" "$RUNNER_TEMP"/release/* --title "AutoByteus Tailscale $VERSION" \
-            --notes "The AutoByteus Tailscale program $VERSION for darwin-arm64, darwin-x64, linux-x64, linux-arm64 and win32-x64. Checksums: SHA256SUMS. Third-party notices are in each archive."
+          title="AutoByteus Tailscale"
+          [ "$PROGRAM" = "autobyteus-vpn" ] && title="AutoByteus VPN"
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "$TAG"
+          gh release create "$TAG" "$RUNNER_TEMP"/release/* --title "$title $VERSION" \
+            --notes "The $title program $VERSION for darwin-arm64, darwin-x64, linux-x64, linux-arm64 and win32-x64. Checksums: SHA256SUMS. Third-party notices are in each archive."

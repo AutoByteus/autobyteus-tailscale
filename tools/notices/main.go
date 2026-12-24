@@ -1,6 +1,6 @@
 // Command notices writes the third-party notices of a built program: the license files of every module compiled
-// into it (read from the binary's own build information), and Go's own. Tailscale's tsnet and its dependencies are
-// BSD-licensed; their notices must travel with every copy of the program.
+// into it (read from the binary's own build information), and Go's own. The modules are BSD, MIT and Apache licensed
+// (Tailscale's tsnet, WireGuard, gVisor and their dependencies); their notices must travel with every copy.
 //
 //	go run ./tools/notices <binary> > THIRD_PARTY_NOTICES.txt
 package main

@@ -1,5 +1,17 @@
 # autobyteus-tailscale
 
+The programs behind the private-network extensions of [AutoByteus](https://github.com/AutoByteus). One Go module, two
+programs, with the same hand-over, relay and channel to their server parts:
+
+| Program | Extension | What it runs |
+| --- | --- | --- |
+| `autobyteus-tailscale` | `private-network-tailscale` | a machine of the owner's Tailscale network |
+| `autobyteus-vpn` | `private-network-autobyteus` | the owner's own WireGuard VPN: its server, or a computer that joined it |
+
+Releases, building and third-party software are at the end.
+
+## AutoByteus Tailscale
+
 The AutoByteus Tailscale program: the program behind the Tailscale extension (`private-network-tailscale`) of
 [AutoByteus](https://github.com/AutoByteus). It keeps one AutoByteus node's membership of a private network
 (Tailscale, through `tsnet`, in userspace), so nodes in different places reach each other without the person
@@ -21,7 +33,7 @@ It is started and stopped by the Tailscale extension's server part. Nothing list
 Formerly `AutoByteus/autobyteus-network` (renamed in autobyteus-737, from version 0.2.0). GitHub redirects the old
 repository's links, including the downloads of releases up to 0.1.0, so no new repository may ever take that name.
 
-## Running
+### Running
 
 ```text
 autobyteus-tailscale --state-dir <dir> --hostname <name> --caller-socket <path>
@@ -41,7 +53,7 @@ Exit codes: 0 when stdin closed or the program was asked to stop (SIGTERM, SIGIN
 missing flags. `TS_AUTHKEY` and `TS_AUTH_KEY` in the environment are ignored (cleared at start): an auth key is only
 ever given through `useAuthKey`.
 
-## The server part's channel: JSON lines on stdin and stdout
+### The server part's channel: JSON lines on stdin and stdout
 
 stdout carries only JSON lines; the log goes to stderr. Closing stdin stops the program.
 
@@ -74,7 +86,7 @@ States: `waitingApproval` is a machine signed in that waits for the network admi
 the machine's sign-in expired. `signedOut`: the machine was joined and is no longer (removed by an administrator, or
 signed out elsewhere). `unreachable`: the program has not reached the network for 20 s; it keeps trying.
 
-## The hand-over
+### The hand-over
 
 For each connection on `<private ip>:8000` the program asks the network who it comes from, opens the caller socket,
 writes one line, then passes the connection's bytes both ways:
@@ -85,7 +97,7 @@ AUTOBYTEUS-CALLER {"machine":"<stable machine ID>","account":"<login>"|null,"ip"
 
 A connection whose caller the network cannot name is closed and never reaches the node.
 
-## The relay
+### The relay
 
 An HTTP proxy on `127.0.0.1:<port>`, with `Proxy-Authorization: Basic base64("autobyteus:<credential>")`. A request
 without that credential is answered `407` with `Proxy-Authenticate: Basic realm="AutoByteus Tailscale"`. It goes only
@@ -95,7 +107,7 @@ to private-network addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`; never a na
 - an absolute-form request, `GET http://<ip>:8000/…`: forwarded, without the proxy credential (the desktop's
   windows on `http://` addresses).
 
-## Privacy
+### Privacy
 
 The program is built with `ts_omit_logtail`: nothing is uploaded to Tailscale's log service (a decision for every
 AutoByteus machine on the network; Tailscale's support has no logs from them). A build without the tag refuses to
@@ -107,27 +119,81 @@ only listener there is the relay on 127.0.0.1; the node's private address exists
 here uses it: no Taildrop, no exit node.) A build with it refuses to start. WireGuard's UDP socket is the network's own
 transport, as with any Tailscale client; it serves nothing of the node.
 
+## AutoByteus VPN
+
+`autobyteus-vpn` runs one AutoByteus node's part of the owner's own VPN: WireGuard (`wireguard-go`) with a network stack
+in memory, so no system network interface and no administrator password are needed. A computer is either the **server**
+of its VPN or a **member** that joined one with a join code. A phone, or a computer without AutoByteus, uses the
+official WireGuard app with a configuration the server makes. All traffic between devices goes through the server.
+
+```text
+autobyteus-vpn --state-dir <dir> --caller-socket <path>
+```
+
+| What | Value |
+| --- | --- |
+| Network | `10.94.0.0/24`; the server is `10.94.0.1`; `10.94.0.224/27` is kept for unused join codes |
+| Ports | UDP `51820` by default (the server only); inside the VPN `8000` (each node) and `8001` (joining and the members' connection) |
+| State | `<dir>/network.json` (mode 0600, replaced as a whole); no file means not set up |
+
+It listens on the server's UDP port (a member takes any) and on 127.0.0.1 for the relay; `10.94.0.x` exists only
+inside the program. A join code gives no control of any node: its one-time address reaches port `8001` only, for 30
+minutes, once. A phone's or file's private key is kept nowhere: it exists only in the code or file.
+
+The hand-over is the one above, with the device's id as `machine`, `"account": null` and the VPN address. The relay
+goes only to `10.94.0.0/24` and names its realm `AutoByteus VPN`.
+
+### Channel
+
+The same JSON lines. The one event besides `ready` is `changed`: what `page` answers is different now. An action that
+cannot be done answers `ok` with `{"refused":"<CODE>"}` and changes nothing; the page holds the words. An unexpected
+error is `FAILED` without details, so no code, key or password reaches a log.
+
+| Action | For | Result |
+| --- | --- | --- |
+| `status`, `machines`, `relay` | the node | as for the other network programs; `status` also has `range`, `server {name, here, port, devices?}` and `problem` (`portInUse`, `noAnswer` or null) |
+| `page` | the settings page | `{state}`: `new`, `starting`, `member {server, port, ip, answers}` or `server {…}` |
+| `start {port?, address?}` | | this computer becomes the server |
+| `join {code}`, `leave` | | this computer becomes a member, or forgets the VPN |
+| `addComputer {device?}` | server | `{id, code, expiresAt}` |
+| `makeFile {name}` or `{device}` | server | `{fileName, content}`: a WireGuard configuration |
+| `remove {device}` | server | cuts the device off |
+| `setAddress {address, port, domainUpdate}`, `retry` | server | the address codes carry, the UDP port, the domain name the program keeps current (DynDNS2 over https) |
+| `addPhone {device?}`, `phones`, `namePhone {device, name}` | the node, on the server | a phone's configuration text, and whether it connected |
+| `localHost` | the server part | what the node knows of the computer (name, container, local network) |
+| `version` | | `{version}` |
+
+The server asks `https://checkip.amazonaws.com`, then `https://api.ipify.org`, for its public IPv4 address while the
+address is one it found itself, while it keeps a domain name current, and while the computer is on another local network
+than the one its port was opened on.
+
+WireGuard is a registered trademark of Jason A. Donenfeld.
+
 ## Building and testing
 
 ```sh
-go test ./...                    # unit tests, and the whole program against Tailscale's in-process test control
+go test ./...                    # both programs; the tests listen on 127.0.0.1 only and ask no outside service
+go test -short ./...             # without the test that kills the VPN server 20 times
 CGO_ENABLED=0 go build -trimpath -tags ts_omit_logtail,ts_omit_peerapiserver -o autobyteus-tailscale ./cmd/autobyteus-tailscale
-go run ./tools/notices autobyteus-tailscale > THIRD_PARTY_NOTICES.txt
+CGO_ENABLED=0 go build -trimpath -o autobyteus-vpn ./cmd/autobyteus-vpn
+go run ./tools/notices <binary> > THIRD_PARTY_NOTICES.txt
 ```
 
-The tests never reach Tailscale's service: they run a coordination server, DERP and STUN in the test process.
+The Tailscale tests never reach Tailscale's service: they run a coordination server, DERP and STUN in the test process.
 
-Releases (`.github/workflows/release.yml`, run by hand) build `darwin-arm64`, `darwin-x64`, `linux-x64`, `linux-arm64`
-and `win32-x64` from one commit, each archive with the program, `THIRD_PARTY_NOTICES.txt` (Tailscale's BSD notices
-and every other module's) and this README, plus `SHA256SUMS`. Without `publish` the archives are only the run's
-artifacts.
+Releases (`.github/workflows/release.yml`, run by hand) build one program for `darwin-arm64`, `darwin-x64`,
+`linux-x64`, `linux-arm64` and `win32-x64` from one commit, each archive with the program, `THIRD_PARTY_NOTICES.txt`
+and this README, plus `SHA256SUMS`. The tag is `v<version>` for `autobyteus-tailscale` and `vpn-v<version>` for
+`autobyteus-vpn`. Without `publish` the archives are only the run's artifacts.
 
-The Tailscale extension (`AutoByteus/autobyteus-extensions`, `private-network-tailscale/`) pins one release by each
-archive's SHA-256. The release order, each step on the founder's word: this program's release (`v<version>`, published)
-→ the extension's pinned `PROGRAM_SHA256` filled from this release's `SHA256SUMS` → the extension package → its
-catalog entry and the catalog → the AutoByteus app that uses it.
+Each program's extension (`AutoByteus/autobyteus-extensions`) pins one release by each archive's SHA-256. The release
+order, each step on the founder's word: the program's release (published) → the extension's pinned `PROGRAM_SHA256`
+filled from that release's `SHA256SUMS` → the extension package → its catalog entry and the catalog → the AutoByteus
+app that uses it.
 
 ## Third-party software
 
-The program is built on [Tailscale](https://github.com/tailscale/tailscale)'s `tsnet` (BSD-3-Clause) and other open
-source modules; their license texts are in `THIRD_PARTY_NOTICES.txt` in every release archive.
+`autobyteus-tailscale` is built on [Tailscale](https://github.com/tailscale/tailscale)'s `tsnet` (BSD-3-Clause),
+`autobyteus-vpn` on [wireguard-go](https://git.zx2c4.com/wireguard-go) (MIT) and
+[gVisor](https://github.com/google/gvisor) (Apache-2.0), and both on other open source modules; their license texts
+are in `THIRD_PARTY_NOTICES.txt` in every release archive.

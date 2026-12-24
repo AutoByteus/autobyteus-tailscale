@@ -8,12 +8,19 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+// testNetwork is a network with an IPv4 and an IPv6 range.
+var testNetwork = Network{
+	Realm:  "Test network",
+	Ranges: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")},
+}
 
 // peer is a stand-in machine of the network: an HTTP server on a local port that the test dialer reaches for every
 // private address, recording what was asked.
@@ -57,7 +64,7 @@ func startRelay(t *testing.T, dial Dialer) *Relay {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := New(credential, dial, t.Logf)
+	r := New(credential, testNetwork, dial, t.Logf)
 	if err := r.Listen(); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +112,7 @@ func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 func TestCredentialAndTargets(t *testing.T) {
 	p := startPeer(t)
 	r := startRelay(t, p.dial)
-	if status, _ := connect(t, r, "100.88.80.80:8000", ""); !strings.HasPrefix(status, "407") || !strings.Contains(status, `Basic realm="AutoByteus Tailscale"`) {
+	if status, _ := connect(t, r, "100.88.80.80:8000", ""); !strings.HasPrefix(status, "407") || !strings.Contains(status, `Basic realm="Test network"`) {
 		t.Fatalf("no credential: %s", status)
 	}
 	if status, _ := connect(t, r, "100.88.80.80:8000", basic("wrong")); !strings.HasPrefix(status, "407") {
@@ -201,5 +208,28 @@ func TestEachStartHasItsOwnCredentialAndCloseEndsTunnels(t *testing.T) {
 	tunnel.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, err := tunnel.Read(make([]byte, 1)); err == nil {
 		t.Fatal("the tunnel should be closed with the relay")
+	}
+}
+
+func TestGoesOnlyToTheRangesItWasGiven(t *testing.T) {
+	p := startPeer(t)
+	credential, err := NewCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(credential, Network{Realm: "Another network", Ranges: []netip.Prefix{netip.MustParsePrefix("10.94.0.0/24")}}, p.dial, t.Logf)
+	if err := r.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	if status, tunnel := connect(t, r, "10.94.0.2:8000", basic(r.Credential())); !strings.HasPrefix(status, "200") {
+		t.Fatalf("an address of the network: %s", status)
+	} else {
+		tunnel.Close()
+	}
+	for _, target := range []string{"100.88.80.80:8000", "10.94.1.2:8000", "10.0.0.1:8000"} {
+		if status, _ := connect(t, r, target, basic(r.Credential())); !strings.HasPrefix(status, "403") {
+			t.Fatalf("%s is not an address of the network, but: %s", target, status)
+		}
 	}
 }

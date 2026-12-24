@@ -1,6 +1,6 @@
-// Package relay is the program's network relay: an HTTP proxy on 127.0.0.1 through which the AutoByteus node and the
+// Package relay is a network program's relay: an HTTP proxy on 127.0.0.1 through which the AutoByteus node and the
 // desktop reach the private addresses of the network. It takes only its own credential (Basic, user "autobyteus",
-// new at every start) and goes only to private-network addresses (100.64.0.0/10, fd7a:115c:a1e0::/48), never to a
+// new at every start) and goes only to the addresses of the network it serves (the program names them), never to a
 // name or another address. Both proxy forms are served:
 //
 //   - CONNECT host:port (the node's peer connector, TLS and WebSocket from the desktop): a raw tunnel;
@@ -28,21 +28,26 @@ import (
 // User is the Basic user name of the relay's credential.
 const User = "autobyteus"
 
-// Realm is named in the 407 challenge (the desktop answers it from its login event).
-const Realm = "AutoByteus Tailscale"
-
 // DialTimeout bounds opening a connection to a private address.
 const DialTimeout = 10 * time.Second
 
-var (
-	tailnetIPv4 = netip.MustParsePrefix("100.64.0.0/10")
-	tailnetIPv6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
-)
+// Network is the private network a relay serves.
+type Network struct {
+	// Realm is named in the 407 challenge (the desktop answers it from its login event).
+	Realm string
+	// Ranges are the network's addresses: the only ones the relay goes to.
+	Ranges []netip.Prefix
+}
 
-// IsPrivateNetworkAddress says whether addr is an address of the private network.
-func IsPrivateNetworkAddress(addr netip.Addr) bool {
+// Contains says whether addr is an address of the network.
+func (n Network) Contains(addr netip.Addr) bool {
 	addr = addr.Unmap()
-	return tailnetIPv4.Contains(addr) || tailnetIPv6.Contains(addr)
+	for _, prefix := range n.Ranges {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // Dialer opens a connection on the private network.
@@ -59,6 +64,7 @@ func NewCredential() (string, error) {
 
 // Relay is one running relay.
 type Relay struct {
+	network    Network
 	credential string
 	dial       Dialer
 	logf       func(string, ...any)
@@ -74,9 +80,9 @@ type Relay struct {
 	done      chan struct{}
 }
 
-// New makes a relay that opens its connections with dial.
-func New(credential string, dial Dialer, logf func(string, ...any)) *Relay {
-	r := &Relay{credential: credential, dial: dial, logf: logf, done: make(chan struct{})}
+// New makes a relay of network that opens its connections with dial.
+func New(credential string, network Network, dial Dialer, logf func(string, ...any)) *Relay {
+	r := &Relay{credential: credential, network: network, dial: dial, logf: logf, done: make(chan struct{})}
 	r.transport = &http.Transport{
 		Proxy:                 nil,
 		DialContext:           r.dialPrivate,
@@ -152,21 +158,21 @@ func (r *Relay) authorized(req *http.Request) bool {
 	return ok && user == User && subtle.ConstantTimeCompare([]byte(password), []byte(r.credential)) == 1
 }
 
-// target reads a host:port that must be a private-network address (no names: nothing is looked up).
-func target(hostport string) (string, error) {
+// target reads a host:port that must be an address of the network (no names: nothing is looked up).
+func (r *Relay) target(hostport string) (string, error) {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
 		return "", fmt.Errorf("not a host and port: %q", hostport)
 	}
 	addr, err := netip.ParseAddr(host)
-	if err != nil || !IsPrivateNetworkAddress(addr) {
+	if err != nil || !r.network.Contains(addr) {
 		return "", fmt.Errorf("%s is not an address of the private network", host)
 	}
 	return net.JoinHostPort(addr.Unmap().String(), port), nil
 }
 
 func (r *Relay) dialPrivate(ctx context.Context, network, address string) (net.Conn, error) {
-	checked, err := target(address)
+	checked, err := r.target(address)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +184,7 @@ func (r *Relay) dialPrivate(ctx context.Context, network, address string) (net.C
 // ServeHTTP answers one proxy request.
 func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if !r.authorized(req) {
-		w.Header().Set("Proxy-Authenticate", fmt.Sprintf("Basic realm=%q", Realm))
+		w.Header().Set("Proxy-Authenticate", fmt.Sprintf("Basic realm=%q", r.network.Realm))
 		http.Error(w, "the relay's credential is needed", http.StatusProxyAuthRequired)
 		return
 	}
@@ -190,7 +196,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "the relay forwards http:// requests to private addresses, and tunnels CONNECT", http.StatusBadRequest)
 		return
 	}
-	if _, err := target(req.URL.Host); err != nil {
+	if _, err := r.target(req.URL.Host); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
 	}
@@ -200,7 +206,7 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Relay) tunnel(w http.ResponseWriter, req *http.Request) {
-	checked, err := target(req.Host)
+	checked, err := r.target(req.Host)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return

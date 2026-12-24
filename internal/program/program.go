@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 
 	"github.com/AutoByteus/autobyteus-tailscale/internal/callersocket"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/control"
@@ -19,6 +20,12 @@ import (
 // ListenPort is the port the program listens on at this machine's private address (design DS-2; a node's private
 // address is http://<ip>:8000).
 const ListenPort = 8000
+
+// tailnet is the network the relay serves: Tailscale's address ranges.
+var tailnet = relay.Network{
+	Realm:  "AutoByteus Tailscale",
+	Ranges: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fd7a:115c:a1e0::/48")},
+}
 
 // Config is one run of the program.
 type Config struct {
@@ -50,7 +57,7 @@ func Run(ctx context.Context, config Config, stdin io.Reader, stdout io.Writer) 
 	if err != nil {
 		return err
 	}
-	networkRelay := relay.New(credential, network.Dial, config.Logf)
+	networkRelay := relay.New(credential, tailnet, network.Dial, config.Logf)
 	if err := networkRelay.Listen(); err != nil {
 		return fmt.Errorf("the relay could not start: %w", err)
 	}
