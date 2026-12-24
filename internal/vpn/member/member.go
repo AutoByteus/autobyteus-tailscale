@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 
@@ -68,14 +69,55 @@ var errMoved = errors.New("the server moved")
 // settle is how long a confirmation gets to reach the server before the connection is made anew.
 const settle = 500 * time.Millisecond
 
-// run keeps a session with the server, at its public address and its local one in turn. A session that was answered
-// and then lost is taken up at the same address first.
+// candidate is an address and port to look for the server at; public: not its address inside its own network.
+type candidate struct {
+	host   string
+	port   uint16
+	public bool
+}
+
+// candidates is where the server is looked for, in the order to try, each once (data contract C1): the address it last
+// told, its address inside its own network and the address that last answered, all at the present port; then that
+// address at the port it answered on. So a name that can't be resolved here does not cut this computer off, and it
+// hears the correction.
+func (m *Member) candidates() []candidate {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	server := m.file.Server
+	var at []candidate
+	add := func(host string, port uint16, public bool) {
+		if !slices.ContainsFunc(at, func(c candidate) bool { return c.host == host && c.port == port }) {
+			at = append(at, candidate{host, port, public})
+		}
+	}
+	add(server.Address, server.Port, true)
+	if server.LocalAddress != nil {
+		add(server.LocalAddress.String(), server.Port, false)
+	}
+	if last := server.LastAnswered; last != nil {
+		add(last.Address, server.Port, true)
+		add(last.Address, last.Port, true)
+	}
+	return at
+}
+
+// following is the turn after a session at `tried`: a session that was answered and then lost is taken up at the same
+// place first, wherever it stands now; else the next one is tried.
+func following(turn int, answered bool, tried candidate, now []candidate) int {
+	if answered {
+		return max(0, slices.Index(now, tried))
+	}
+	return turn + 1
+}
+
+// run keeps a session with the server, at the places it may be in turn.
 func (m *Member) run() {
 	defer close(m.done)
 	for turn, failed := 0, 0; m.ctx.Err() == nil; {
-		hosts, port := m.candidates()
+		at := m.candidates()
+		here := at[turn%len(at)]
 		started, answered := time.Now(), false
-		err := m.session(hosts[turn%len(hosts)], port, func() { answered, failed = true, 0 })
+		err := m.session(here, func() { answered, failed = true, 0 })
 		if m.ctx.Err() != nil {
 			return
 		}
@@ -83,13 +125,11 @@ func (m *Member) run() {
 			turn = 0
 			continue
 		}
-		if !answered {
-			turn++
-		}
+		turn = following(turn, answered, here, m.candidates())
 		failed++
 		m.mu.Lock()
 		m.answers = false
-		if failed >= len(hosts) {
+		if failed >= len(at) {
 			m.tried = true
 		}
 		m.mu.Unlock()
@@ -104,19 +144,9 @@ func (m *Member) run() {
 	}
 }
 
-func (m *Member) candidates() ([]string, uint16) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	hosts := []string{m.file.Server.Address}
-	if local := m.file.Server.LocalAddress; local != nil {
-		hosts = append(hosts, local.String())
-	}
-	return hosts, m.file.Server.Port
-}
-
 // session speaks with the server until it falls silent or moves.
-func (m *Member) session(host string, port uint16, answered func()) error {
-	connection, err := m.env.reach(m.ctx, m.tunnel, m.file.Server.PublicKey, host, port, sessionDial)
+func (m *Member) session(here candidate, answered func()) error {
+	connection, err := m.env.reach(m.ctx, m.tunnel, m.file.Server.PublicKey, here.host, here.port, sessionDial)
 	if err != nil {
 		return err
 	}
@@ -138,7 +168,7 @@ func (m *Member) session(host string, port uint16, answered func()) error {
 		if !ok {
 			continue // a pong
 		}
-		moved, err := m.take(network)
+		moved, err := m.take(network, here)
 		if err != nil {
 			m.env.Logf("the VPN's state could not be saved: %v", err)
 		}
@@ -179,13 +209,18 @@ func ping(ctx context.Context, connection *link.Conn) {
 	}
 }
 
-// take notes what the server says: the machines, its name and where it is. It reports whether it moved.
-func (m *Member) take(network link.Network) (bool, error) {
+// take notes what the server says over `here`: the machines, its name and where it is. It reports whether it moved.
+func (m *Member) take(network link.Network, here candidate) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.machines, m.answers, m.tried = network.Machines, true, true
 	moved := network.Address != "" && network.Port != 0 && (network.Address != m.file.Server.Address || network.Port != m.file.Server.Port)
 	changed := moved
+	// Where this answer came from is kept before a new address in it is taken: the new one has not answered yet.
+	answeredAt := state.Answered{Address: here.host, Port: here.port}
+	if last := m.file.Server.LastAnswered; here.public && (last == nil || *last != answeredAt) {
+		m.file.Server.LastAnswered, changed = &answeredAt, true
+	}
 	if moved {
 		m.file.Server.Address, m.file.Server.Port = network.Address, network.Port
 	}

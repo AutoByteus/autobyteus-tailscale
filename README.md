@@ -140,6 +140,10 @@ It listens on the server's UDP port (a member takes any) and on 127.0.0.1 for th
 inside the program. A join code gives no control of any node: its one-time address reaches port `8001` only, for 30
 minutes, once. A phone's or file's private key is kept nowhere: it exists only in the code or file.
 
+A member looks for its server at the address it was last told, at the server's address inside its own network and at
+the public address that answered last (`server.lastAnswered` in `network.json`). So a server name it can't resolve does
+not cut it off, and it hears the correction over the old address.
+
 The hand-over is the one above, with the device's id as `machine`, `"account": null` and the VPN address. The relay
 goes only to `10.94.0.0/24` and names its realm `AutoByteus VPN`.
 

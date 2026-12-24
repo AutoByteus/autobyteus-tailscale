@@ -92,6 +92,14 @@ type ServerInfo struct {
 	Address      string      `json:"address"`
 	Port         uint16      `json:"port"`
 	LocalAddress *netip.Addr `json:"localAddress"`
+	// LastAnswered is the public address and port at which the server answered last; null until it has.
+	LastAnswered *Answered `json:"lastAnswered"`
+}
+
+// Answered is an address, or a domain name, and the port there.
+type Answered struct {
+	Address string `json:"address"`
+	Port    uint16 `json:"port"`
 }
 
 // Member is the file of a computer that joined a server's VPN.

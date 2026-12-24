@@ -260,7 +260,7 @@ type fields struct {
 	Refused, State, Server, IP, Address, AddressKind, Placement, Code, ID, Content, FileName, Device, QRText string
 	Port                                                                                                     int
 	Problem                                                                                                  *string
-	Answers, PortProven                                                                                      bool
+	Answers, PortProven, OnMac                                                                               bool
 	ExpiresAt                                                                                                time.Time
 	Devices                                                                                                  []struct {
 		ID, Kind, Name, State string

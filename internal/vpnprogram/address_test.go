@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -56,7 +57,7 @@ func TestNoPublicAddressUntilOneIsFound(t *testing.T) {
 	expect(t, home.json("makeFile", map[string]any{"name": "Work laptop"}), `{"refused":"NO_ADDRESS"}`)
 	outside.set("203.0.113.7")
 	page = untilPage(t, home, 5*time.Second, func(p fields) bool { return p.Address == "203.0.113.7" })
-	if page.problem() != "" || page.Placement != "home" || page.PortProven {
+	if page.problem() != "" || page.Placement != "home" || page.PortProven || page.OnMac != (runtime.GOOS == "darwin") {
 		t.Fatalf("%+v", page)
 	}
 }

@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/netip"
+	"runtime"
 	"time"
 
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn"
@@ -21,17 +22,19 @@ const (
 
 // Page is what the page shows of a server.
 type Page struct {
-	State        string       `json:"state"` // "server"
-	Address      *string      `json:"address"`
-	AddressKind  string       `json:"addressKind"`
-	Port         uint16       `json:"port"`
-	DomainUpdate *PageDomain  `json:"domainUpdate"`
-	LocalAddress *string      `json:"localAddress"`
-	Placement    string       `json:"placement"`
-	PortProven   bool         `json:"portProven"`
-	Problem      *string      `json:"problem"`
-	Devices      []PageDevice `json:"devices"`
-	LastCode     *PageCode    `json:"lastCode"`
+	State        string      `json:"state"` // "server"
+	Address      *string     `json:"address"`
+	AddressKind  string      `json:"addressKind"`
+	Port         uint16      `json:"port"`
+	DomainUpdate *PageDomain `json:"domainUpdate"`
+	LocalAddress *string     `json:"localAddress"`
+	Placement    string      `json:"placement"`
+	// OnMac: the program runs on macOS itself, not in a container there; macOS may ask before it lets devices in.
+	OnMac      bool         `json:"onMac"`
+	PortProven bool         `json:"portProven"`
+	Problem    *string      `json:"problem"`
+	Devices    []PageDevice `json:"devices"`
+	LastCode   *PageCode    `json:"lastCode"`
 }
 
 // PageDomain is the domain update as shown: never its password.
@@ -133,7 +136,7 @@ func (s *Server) Page() Page {
 	s.observeLocked()
 	now := s.env.Now()
 	page := Page{State: "server", Address: s.file.Address, AddressKind: "ip", Port: s.file.Port, Placement: s.placementLocked(),
-		PortProven: s.file.OutsidePort != nil && *s.file.OutsidePort == s.file.Port, Problem: optional(s.problemLocked()), Devices: []PageDevice{}}
+		OnMac: runtime.GOOS == "darwin", PortProven: s.file.OutsidePort != nil && *s.file.OutsidePort == s.file.Port, Problem: optional(s.problemLocked()), Devices: []PageDevice{}}
 	if s.file.Address != nil && address.IsName(*s.file.Address) {
 		page.AddressKind = "name"
 	}

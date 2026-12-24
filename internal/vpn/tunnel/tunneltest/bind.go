@@ -19,6 +19,11 @@ func NewBindShowing(address netip.Addr) func() conn.Bind {
 	return func() conn.Bind { return &bind{shown: address} }
 }
 
+// NewBindBehindRouter makes a socket on 127.0.0.1 of a computer behind an ordinary home router: nothing reaches it
+// from an address and port it has not sent to. Without that, a server's packets from a new port arrive and repair a
+// connection that no real computer could repair.
+func NewBindBehindRouter() conn.Bind { return &bind{sent: map[netip.AddrPort]bool{}} }
+
 var loopback = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 
 type bind struct {
@@ -26,6 +31,13 @@ type bind struct {
 
 	mu     sync.Mutex
 	socket *net.UDPConn
+	sent   map[netip.AddrPort]bool // behind a router: where it has sent to; nil: anything arrives
+}
+
+func (b *bind) passes(from netip.AddrPort) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.sent == nil || b.sent[from]
 }
 
 func (b *bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
@@ -40,9 +52,16 @@ func (b *bind) Open(port uint16) ([]conn.ReceiveFunc, uint16, error) {
 	}
 	b.socket = socket
 	receive := func(packets [][]byte, sizes []int, endpoints []conn.Endpoint) (int, error) {
-		n, from, err := socket.ReadFromUDPAddrPort(packets[0])
-		if err != nil {
-			return 0, net.ErrClosed
+		var n int
+		var from netip.AddrPort
+		for {
+			var err error
+			if n, from, err = socket.ReadFromUDPAddrPort(packets[0]); err != nil {
+				return 0, net.ErrClosed
+			}
+			if b.passes(from) {
+				break
+			}
 		}
 		if b.shown.IsValid() {
 			from = netip.AddrPortFrom(b.shown, from.Port())
@@ -67,16 +86,22 @@ func (b *bind) Close() error {
 func (b *bind) SetMark(uint32) error { return nil }
 
 func (b *bind) Send(bufs [][]byte, endpoint conn.Endpoint) error {
-	b.mu.Lock()
-	socket := b.socket
-	b.mu.Unlock()
 	to, ok := endpoint.(*conn.StdNetEndpoint)
-	if socket == nil || !ok {
+	if !ok {
 		return net.ErrClosed
 	}
 	address := to.AddrPort
 	if address.Addr() == b.shown {
 		address = netip.AddrPortFrom(loopback, address.Port())
+	}
+	b.mu.Lock()
+	socket := b.socket
+	if b.sent != nil {
+		b.sent[address] = true
+	}
+	b.mu.Unlock()
+	if socket == nil {
+		return net.ErrClosed
 	}
 	for _, buf := range bufs {
 		if _, err := socket.WriteToUDPAddrPort(buf, address); err != nil {
