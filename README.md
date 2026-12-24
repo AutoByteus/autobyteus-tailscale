@@ -152,15 +152,15 @@ error is `FAILED` without details, so no code, key or password reaches a log.
 | Action | For | Result |
 | --- | --- | --- |
 | `status`, `machines`, `relay` | the node | as for the other network programs; `status` also has `range`, `server {name, here, port, devices?}` and `problem` (`portInUse`, `noAnswer` or null) |
-| `page` | the settings page | `{state}`: `new`, `starting`, `member {server, port, ip, answers}` or `server {…}` |
-| `start {port?, address?}` | | this computer becomes the server |
+| `page` | the settings page | `{state}`: `new {canStart}`, `starting`, `member {server, port, ip, answers}` or `server {…}` |
+| `start {port?, address?}` | | this computer becomes the server; refused (`CANNOT_START`) in the Windows app, whose node runs in WSL (`canStart` false) |
 | `join {code}`, `leave` | | this computer becomes a member, or forgets the VPN |
 | `addComputer {device?}` | server | `{id, code, expiresAt}` |
 | `makeFile {name}` or `{device}` | server | `{fileName, content}`: a WireGuard configuration |
 | `remove {device}` | server | cuts the device off |
 | `setAddress {address, port, domainUpdate}`, `retry` | server | the address codes carry, the UDP port, the domain name the program keeps current (DynDNS2 over https) |
 | `addPhone {device?}`, `phones`, `namePhone {device, name}` | the node, on the server | a phone's configuration text, and whether it connected |
-| `localHost` | the server part | what the node knows of the computer (name, container, local network) |
+| `localHost` | the server part | what the node knows of the computer (name, container, Windows app, local network) |
 | `version` | | `{version}` |
 
 The server asks `https://checkip.amazonaws.com`, then `https://api.ipify.org`, for its public IPv4 address while the

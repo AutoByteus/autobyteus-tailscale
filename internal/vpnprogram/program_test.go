@@ -62,7 +62,7 @@ func expect(t *testing.T, got, want string) {
 
 func TestAComputerThatIsNotSetUp(t *testing.T) {
 	c := startComputer(t, "Laptop", outsideAt("203.0.113.7"))
-	expect(t, c.json("page", nil), `{"state":"new"}`)
+	expect(t, c.json("page", nil), `{"state":"new","canStart":true}`)
 	expect(t, c.json("status", nil), `{"state":"notJoined","message":"","machine":null,"range":"10.94.0.0/24","problem":null}`)
 	expect(t, c.json("machines", nil), `[]`)
 	expect(t, c.json("phones", nil), `[]`)
@@ -84,6 +84,25 @@ func TestAComputerThatIsNotSetUp(t *testing.T) {
 	if _, err := c.relayed("10.94.0.1", time.Second); err == nil {
 		t.Fatal("there is no VPN to reach into")
 	}
+}
+
+// The Windows app's node runs in WSL, where other devices usually cannot reach it: it joins a VPN and starts none.
+func TestAComputerInTheWindowsApp(t *testing.T) {
+	outside := outsideAt("203.0.113.7")
+	home, _ := startServerAt(t, outside)
+	pc := startComputer(t, "Windows PC", outside)
+	pc.tell(map[string]any{"name": "Windows PC", "runsInContainer": false, "inWindowsApp": true, "localNetwork": nil})
+	expect(t, pc.json("page", nil), `{"state":"new","canStart":false}`)
+	expect(t, pc.json("start", nil), `{"refused":"CANNOT_START"}`)
+	expect(t, pc.json("page", nil), `{"state":"new","canStart":false}`)
+	joins(t, home, pc)
+	var self struct{ Machine struct{ ID string } }
+	if err := json.Unmarshal([]byte(home.json("status", nil)), &self); err != nil {
+		t.Fatal(err)
+	}
+	home.reaches("10.94.0.2", "Windows PC sees "+self.Machine.ID+" 10.94.0.1", 5*time.Second)
+	// Out of the VPN again, it still offers none.
+	expect(t, pc.json("leave", nil), `{"state":"new","canStart":false}`)
 }
 
 func TestJoiningAndReachingEachOther(t *testing.T) {
@@ -201,7 +220,7 @@ func TestJoiningAndReachingEachOther(t *testing.T) {
 	expect(t, home.json("addComputer", map[string]any{"device": "dev_none"}), `{"refused":"NO_DEVICE"}`)
 
 	// Leaving forgets the VPN; the server keeps the row until it is removed.
-	expect(t, laptop.json("leave", nil), `{"state":"new"}`)
+	expect(t, laptop.json("leave", nil), `{"state":"new","canStart":true}`)
 	eventually(t, 5*time.Second, func() error {
 		if state := home.do("page", nil).row("Laptop"); state != "away" {
 			return fmt.Errorf("%s", state)

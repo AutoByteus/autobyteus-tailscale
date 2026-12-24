@@ -127,24 +127,30 @@ func (p *program) localHost(raw json.RawMessage) (any, error) {
 	return map[string]any{}, nil
 }
 
-// pageWithout is the page of a computer that is not set up yet.
-type pageWithout struct {
-	State string `json:"state"` // "new" or "starting"
+// pageStarting is the page while this computer is being set up as a server.
+type pageStarting struct {
+	State string `json:"state"` // "starting"
+}
+
+// pageNew is the page of a computer that is not set up: it joins a VPN, and starts one where canStart says so.
+type pageNew struct {
+	State    string `json:"state"` // "new"
+	CanStart bool   `json:"canStart"`
 }
 
 func (p *program) page() any {
 	p.mu.Lock()
-	runningServer, runningMember, starting := p.server, p.member, p.starting
+	runningServer, runningMember, starting, host := p.server, p.member, p.starting, p.host
 	p.mu.Unlock()
 	switch {
 	case starting:
-		return pageWithout{State: "starting"}
+		return pageStarting{State: "starting"}
 	case runningServer != nil:
 		return runningServer.Page()
 	case runningMember != nil:
 		return runningMember.Page()
 	}
-	return pageWithout{State: "new"}
+	return pageNew{State: "new", CanStart: host.CanStart()}
 }
 
 func (p *program) status() vpn.RoleStatus {

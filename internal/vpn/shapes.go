@@ -10,10 +10,16 @@ import (
 
 // Host is what the AutoByteus node knows of its computer and tells the program (the action localHost).
 type Host struct {
-	Name            string        `json:"name"`
-	RunsInContainer bool          `json:"runsInContainer"`
-	LocalNetwork    *LocalNetwork `json:"localNetwork"`
+	Name            string `json:"name"`
+	RunsInContainer bool   `json:"runsInContainer"`
+	// InWindowsApp: the node runs in the Windows app, that is in WSL.
+	InWindowsApp bool          `json:"inWindowsApp"`
+	LocalNetwork *LocalNetwork `json:"localNetwork"`
 }
+
+// CanStart says whether this computer can be a VPN's server. In the Windows app it cannot, as other devices usually do
+// not reach into WSL: it joins a VPN.
+func (h Host) CanStart() bool { return !h.InWindowsApp }
 
 // LocalNetwork names the local network the computer is on, and its address there.
 type LocalNetwork struct {

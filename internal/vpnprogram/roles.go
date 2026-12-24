@@ -28,6 +28,9 @@ func (p *program) start(in input) (any, error) {
 	p.mu.Lock()
 	host := p.host
 	p.mu.Unlock()
+	if !host.CanStart() {
+		return nil, vpn.Refuse("CANNOT_START")
+	}
 	p.setStarting(true)
 	defer p.setStarting(false)
 	// The program's context, not the request's: a start that began is finished or fails as a whole.
