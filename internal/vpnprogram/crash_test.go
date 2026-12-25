@@ -86,7 +86,7 @@ func TestDevicesComeBackAfterTheServerCrashes(t *testing.T) {
 		t.Fatalf("%+v", page)
 	}
 	added := server.do("addPhone", nil)
-	pocket := startPhone(t, added.QRText)
+	pocket := startPhone(t, added.config())
 	phoneSees := "Home Mac sees " + added.Device + " " + pocket.ip.String()
 	phoneReaches := func() error {
 		body, err := pocket.get("10.94.0.1", time.Second)

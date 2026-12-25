@@ -20,7 +20,7 @@ func TestAPortIsProvenOnlyByADeviceThatReachedIt(t *testing.T) {
 		return pocket
 	}
 	added := home.do("addPhone", nil)
-	pocket := connect(added.QRText)
+	pocket := connect(added.config())
 	untilPage(t, home, 5*time.Second, func(p fields) bool { return p.PortProven })
 	pocket.tunnel.Close() // the phone is switched off: nothing can connect on the new port
 
@@ -31,6 +31,6 @@ func TestAPortIsProvenOnlyByADeviceThatReachedIt(t *testing.T) {
 	if page := home.do("page", nil); page.PortProven {
 		t.Fatalf("no device reached the new port: %+v", page)
 	}
-	connect(home.do("addPhone", map[string]any{"device": added.Device}).QRText)
+	connect(home.do("addPhone", map[string]any{"device": added.Device}).config())
 	untilPage(t, home, 5*time.Second, func(p fields) bool { return p.PortProven })
 }

@@ -64,6 +64,9 @@ func newServer(env Env, file *state.Server, host vpn.Host) *Server {
 // Open runs the server of a saved file. Nothing is looked up before the first report.
 func Open(env Env, file *state.Server, host vpn.Host) (*Server, error) {
 	s := newServer(env, file, host)
+	if err := s.namePhonesApart(); err != nil {
+		return nil, err
+	}
 	if err := s.start(); err != nil {
 		s.Stop()
 		return nil, err

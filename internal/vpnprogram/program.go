@@ -44,6 +44,8 @@ type Config struct {
 	ProviderURL  func(provider, updateAddress string) (string, bool)
 	Resolve      func(ctx context.Context, name string) (netip.Addr, error)
 	OwnAddresses func() []netip.Addr
+	Now          func() time.Time
+	DrawQR       func(string) ([]string, error)
 }
 
 // relayNetwork is the network the relay serves.
@@ -165,7 +167,7 @@ func (p *program) roles() (*server.Server, *member.Member) {
 func (p *program) serverEnv() server.Env {
 	return server.Env{Dir: p.config.StateDir, NewBind: p.config.NewBind, Lookup: p.config.Lookup, Updates: p.config.Updates,
 		UserAgent: "AutoByteus VPN/" + p.config.Version, ProviderURL: p.config.ProviderURL, OwnAddresses: p.config.OwnAddresses,
-		ServeNode: p.serveNode, Logf: p.config.Logf}
+		ServeNode: p.serveNode, Now: p.config.Now, DrawQR: p.config.DrawQR, Logf: p.config.Logf}
 }
 
 func (p *program) memberEnv() member.Env {

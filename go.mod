@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	golang.zx2c4.com/wireguard v0.0.0-20261024220952-b3bc704ef0ee
+	rsc.io/qr v0.2.0
 	tailscale.com v1.106.1
 )
 

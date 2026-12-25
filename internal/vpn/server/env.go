@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/address"
+	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/codes"
 	"github.com/AutoByteus/autobyteus-tailscale/internal/vpn/tunnel"
 )
 
@@ -31,6 +32,8 @@ type Env struct {
 	// at its address.
 	ServeNode func(ctx context.Context, listener net.Listener, machineAt func(netip.Addr) (string, bool))
 	Now       func() time.Time
+	// DrawQR draws a phone's code.
+	DrawQR func(string) ([]string, error)
 	// ObserveEvery is how often the devices are looked at.
 	ObserveEvery time.Duration
 	Logf         func(string, ...any)
@@ -45,6 +48,9 @@ func (e *Env) defaults() {
 	}
 	if e.Now == nil {
 		e.Now = time.Now
+	}
+	if e.DrawQR == nil {
+		e.DrawQR = codes.DrawQR
 	}
 	if e.ObserveEvery == 0 {
 		e.ObserveEvery = time.Second

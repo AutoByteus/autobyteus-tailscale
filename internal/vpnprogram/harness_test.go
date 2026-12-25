@@ -126,7 +126,9 @@ func testConfig(t testing.TB, dir, socket string, outside *surroundings) Config 
 		Lookup:  outside.lookup,
 		Resolve: func(context.Context, string) (netip.Addr, error) { return netip.MustParseAddr("127.0.0.1"), nil },
 		// The computer's real interfaces must not decide a test.
-		OwnAddresses: func() []netip.Addr { return nil }}
+		OwnAddresses: func() []netip.Addr { return nil },
+		// A phone's code is "drawn" as its text, so that a test can use it as a phone's camera would.
+		DrawQR: func(text string) ([]string, error) { return []string{text}, nil }}
 }
 
 // running is one program, spoken to as its server part does.
@@ -257,12 +259,13 @@ func (r *running) call(action string, input any) reply {
 
 // fields is what the tests read of an answer.
 type fields struct {
-	Refused, State, Server, IP, Address, AddressKind, Placement, Code, ID, Content, FileName, Device, QRText string
-	Port                                                                                                     int
-	Problem                                                                                                  *string
-	Answers, PortProven, OnMac                                                                               bool
-	ExpiresAt                                                                                                time.Time
-	Devices                                                                                                  []struct {
+	Refused, State, Server, IP, Address, AddressKind, Placement, Code, ID, Content, FileName, Device string
+	QR                                                                                               []string
+	Port                                                                                             int
+	Problem                                                                                          *string
+	Answers, PortProven, OnMac                                                                       bool
+	ExpiresAt                                                                                        time.Time
+	Devices                                                                                          []struct {
 		ID, Kind, Name, State string
 		LastSeenAt            *time.Time
 	}
@@ -296,6 +299,14 @@ func (r *running) json(action string, input any) string {
 		r.t.Fatalf("%s: %+v", action, answer.Error)
 	}
 	return string(answer.Result)
+}
+
+// config is what a phone reads from its code: testConfig draws a code as its text.
+func (f fields) config() string {
+	if len(f.QR) != 1 {
+		return ""
+	}
+	return f.QR[0]
 }
 
 func (f fields) problem() string {

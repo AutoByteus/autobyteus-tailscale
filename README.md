@@ -140,6 +140,11 @@ It listens on the server's UDP port (a member takes any) and on 127.0.0.1 for th
 inside the program. A join code gives no control of any node: its one-time address reaches port `8001` only, for 30
 minutes, once. A phone's or file's private key is kept nowhere: it exists only in the code or file.
 
+A phone's code is a WireGuard configuration drawn as a QR code; the program draws it, so no page or app holds the key
+as text. The code ends after 30 minutes. A phone that never connected with it leaves then, as it does when a newer code
+replaces it or the address it carries changes. A phone that connected stays, and is `old` while its latest code is one
+nobody has used.
+
 A member looks for its server at the address it was last told, at the server's address inside its own network and at
 the public address that answered last (`server.lastAnswered` in `network.json`). So a server name it can't resolve does
 not cut it off, and it hears the correction over the old address.
@@ -163,7 +168,9 @@ error is `FAILED` without details, so no code, key or password reaches a log.
 | `makeFile {name}` or `{device}` | server | `{fileName, content}`: a WireGuard configuration |
 | `remove {device}` | server | cuts the device off |
 | `setAddress {address, port, domainUpdate}`, `retry` | server | the address codes carry, the UDP port, the domain name the program keeps current (DynDNS2 over https) |
-| `addPhone {device?}`, `phones`, `namePhone {device, name}` | the node, on the server | a phone's configuration text, and whether it connected |
+| `addPhone {device?}` | server | `{device, expiresAt, qr}`: a new phone's code, or a new one for this phone; `qr` is rows of `0` and `1`, without a margin |
+| `phones` | the node | `[{device, name, state}]` of the phones that connected once: `old`, `connected` or `away`; `[]` on a computer that isn't the server |
+| `namePhone {device, name}` | server | the phone's own name; two phones never have one name |
 | `localHost` | the server part | what the node knows of the computer (name, container, Windows app, local network) |
 | `version` | | `{version}` |
 

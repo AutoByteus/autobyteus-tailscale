@@ -79,3 +79,26 @@ func TestWireGuardText(t *testing.T) {
 		t.Fatal("an IPv6 endpoint is bracketed")
 	}
 }
+
+func TestAQRCodeIsDrawnAsSquareRows(t *testing.T) {
+	rows, err := DrawQR("[Interface]\nAddress = 10.94.0.2/32\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) < 21 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	for _, row := range rows {
+		if len(row) != len(rows) || strings.Trim(row, "01") != "" {
+			t.Fatalf("a row of %d modules in %d rows", len(row), len(rows))
+		}
+	}
+	// The three finder patterns a camera looks for: no margin is part of the drawing.
+	side := len(rows)
+	for _, corner := range [][2]int{{0, 0}, {side - 7, 0}, {0, side - 7}} {
+		x, y := corner[0], corner[1]
+		if rows[y][x:x+7] != "1111111" || rows[y+6][x:x+7] != "1111111" || rows[y+1][x:x+7] != "1000001" {
+			t.Fatalf("no finder pattern at %d,%d", x, y)
+		}
+	}
+}

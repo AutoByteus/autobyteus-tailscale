@@ -70,7 +70,7 @@ func TestAComputerThatIsNotSetUp(t *testing.T) {
 	for _, action := range []string{"addComputer", "makeFile", "remove", "setAddress", "retry", "namePhone"} {
 		expect(t, c.json(action, map[string]any{"name": "x"}), `{"refused":"NOT_SERVER"}`)
 	}
-	expect(t, c.json("addPhone", nil), `{"refused":"notServer"}`)
+	expect(t, c.json("addPhone", nil), `{"refused":"NOT_SERVER"}`)
 	expect(t, c.json("leave", nil), `{"refused":"NOT_MEMBER"}`)
 	expect(t, c.json("join", map[string]any{"code": "hello"}), `{"refused":"CODE_WRONG"}`)
 	expect(t, c.json("start", map[string]any{"port": 80}), `{"refused":"PORT_INVALID"}`)
@@ -294,27 +294,28 @@ func TestPhonesAndFiles(t *testing.T) {
 	joins(t, home, laptop)
 
 	added := home.do("addPhone", nil)
-	if !strings.Contains(added.QRText, fmt.Sprintf("Endpoint = 127.0.0.1:%d\nAllowedIPs = 10.94.0.0/24\nPersistentKeepalive = 25\n", port)) {
-		t.Fatalf("%q", added.QRText)
+	if !strings.Contains(added.config(), fmt.Sprintf("Endpoint = 127.0.0.1:%d\nAllowedIPs = 10.94.0.0/24\nPersistentKeepalive = 25\n", port)) {
+		t.Fatal("the code names another endpoint")
 	}
-	expect(t, home.json("phones", nil), fmt.Sprintf(`[{"device":%q,"name":"Phone","onNetwork":false}]`, added.Device))
+	// A phone that never connected is not listed for the node, and is new on the page.
+	expect(t, home.json("phones", nil), `[]`)
 	if page := home.do("page", nil); page.row("Phone") != "new" {
 		t.Fatalf("%+v", page.Devices)
 	}
-	// A phone that never connected is taken over by the next new one, with a new key.
+	// The next new phone takes its place, with a new key.
 	again := home.do("addPhone", nil)
-	if again.Device != added.Device || again.QRText == added.QRText {
-		t.Fatalf("%s %s", added.Device, again.Device)
+	if page := home.do("page", nil); again.Device == added.Device || page.deviceID("Phone") != again.Device || len(page.Devices) != 2 {
+		t.Fatalf("%s %s %+v", added.Device, again.Device, page.Devices)
 	}
-	if outdated := startPhone(t, added.QRText); outdated != nil {
+	if outdated := startPhone(t, added.config()); outdated != nil {
 		if body, err := outdated.get("10.94.0.1", time.Second); err == nil {
 			t.Fatalf("the replaced code still works: %q", body)
 		}
 		outdated.tunnel.Close()
 	}
 
-	pocket := startPhone(t, again.QRText)
-	want := "Home Mac sees " + added.Device + " " + pocket.ip.String()
+	pocket := startPhone(t, again.config())
+	want := "Home Mac sees " + again.Device + " " + pocket.ip.String()
 	eventually(t, 8*time.Second, func() error {
 		body, err := pocket.get("10.94.0.1", time.Second)
 		if err == nil && body != want {
@@ -325,18 +326,18 @@ func TestPhonesAndFiles(t *testing.T) {
 	// The other computer learns of the phone and names it as the server does.
 	eventually(t, 5*time.Second, func() error {
 		body, err := pocket.get("10.94.0.2", time.Second)
-		if err == nil && body != "Laptop sees "+added.Device+" 10.94.0.3" {
+		if err == nil && body != "Laptop sees "+again.Device+" 10.94.0.3" {
 			err = fmt.Errorf("%q", body)
 		}
 		return err
 	})
 	eventually(t, 5*time.Second, func() error {
-		if got := home.json("phones", nil); got != fmt.Sprintf(`[{"device":%q,"name":"Phone","onNetwork":true}]`, added.Device) {
+		if got := home.json("phones", nil); got != fmt.Sprintf(`[{"device":%q,"name":"Phone","state":"connected"}]`, again.Device) {
 			return fmt.Errorf("%s", got)
 		}
 		return nil
 	})
-	home.do("namePhone", map[string]any{"device": added.Device, "name": "Pixel 9"})
+	home.do("namePhone", map[string]any{"device": again.Device, "name": "Pixel 9"})
 	if page := home.do("page", nil); page.row("Pixel 9") != "connected" {
 		t.Fatalf("%+v", page.Devices)
 	}
@@ -348,14 +349,15 @@ func TestPhonesAndFiles(t *testing.T) {
 	work := startPhone(t, file.Content)
 	eventually(t, 8*time.Second, func() error { _, err := work.get("10.94.0.1", time.Second); return err })
 	expect(t, home.json("makeFile", map[string]any{}), `{"refused":"NAME_MISSING"}`)
-	expect(t, home.json("makeFile", map[string]any{"device": added.Device}), `{"refused":"NO_DEVICE"}`)
+	expect(t, home.json("makeFile", map[string]any{"device": again.Device}), `{"refused":"NO_DEVICE"}`)
+	expect(t, home.json("addPhone", map[string]any{"device": added.Device}), `{"refused":"NO_DEVICE"}`)
 
 	// No private key of a phone or file is kept, and the file is the owner's alone.
 	saved, err := os.ReadFile(filepath.Join(home.dir, "network.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, config := range []string{again.QRText, file.Content} {
+	for _, config := range []string{again.config(), file.Content} {
 		private, _, _ := strings.Cut(strings.SplitAfter(config, "PrivateKey = ")[1], "\n")
 		if strings.Contains(string(saved), private) {
 			t.Fatal("a private key was saved")
@@ -367,13 +369,13 @@ func TestPhonesAndFiles(t *testing.T) {
 
 	// A device that takes a phone's address without its key gets nothing.
 	forger, _ := wgkey.NewPrivate()
-	forged := strings.Replace(again.QRText, strings.Split(strings.SplitAfter(again.QRText, "PrivateKey = ")[1], "\n")[0], forger.Base64(), 1)
+	forged := strings.Replace(again.config(), strings.Split(strings.SplitAfter(again.config(), "PrivateKey = ")[1], "\n")[0], forger.Base64(), 1)
 	if body, err := startPhone(t, forged).get("10.94.0.1", time.Second); err == nil {
 		t.Fatalf("%q", body)
 	}
 
 	// Removed: cut off at once, and gone.
-	if page := home.do("remove", map[string]any{"device": added.Device}); page.row("Pixel 9") != "(none)" {
+	if page := home.do("remove", map[string]any{"device": again.Device}); page.row("Pixel 9") != "(none)" {
 		t.Fatalf("%+v", page.Devices)
 	}
 	if body, err := pocket.get("10.94.0.1", time.Second); err == nil {
@@ -381,7 +383,7 @@ func TestPhonesAndFiles(t *testing.T) {
 	}
 	// A new phone takes the freed place; a connected one is not taken over.
 	next := home.do("addPhone", nil)
-	if next.Device == added.Device {
+	if next.Device == again.Device {
 		t.Fatal("a new device")
 	}
 }
@@ -392,7 +394,7 @@ func TestANewPort(t *testing.T) {
 	laptop := startComputer(t, "Laptop", outside)
 	joins(t, home, laptop)
 	added := home.do("addPhone", nil)
-	pocket := startPhone(t, added.QRText)
+	pocket := startPhone(t, added.config())
 	eventually(t, 8*time.Second, func() error { _, err := pocket.get("10.94.0.1", time.Second); return err })
 
 	next := freePort(t)
@@ -420,8 +422,13 @@ func TestANewPort(t *testing.T) {
 	if renewed.Device != added.Device {
 		t.Fatal("the same device")
 	}
+	// Until the phone has read the new code, it still has the old one.
+	if state := home.do("page", nil).row("Phone"); state != "old" {
+		t.Fatalf("before the new code is used: %s", state)
+	}
+	expect(t, home.json("phones", nil), fmt.Sprintf(`[{"device":%q,"name":"Phone","state":"old"}]`, added.Device))
 	pocket.tunnel.Close()
-	back := startPhone(t, renewed.QRText)
+	back := startPhone(t, renewed.config())
 	eventually(t, 8*time.Second, func() error { _, err := back.get("10.94.0.1", time.Second); return err })
 	eventually(t, 5*time.Second, func() error {
 		if state := home.do("page", nil).row("Phone"); state != "connected" {

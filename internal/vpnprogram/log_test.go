@@ -75,7 +75,7 @@ func TestNoCodeOrKeyReachesTheLog(t *testing.T) {
 		t.Fatalf("join: %s", answer)
 	}
 
-	for _, config := range []string{home.do("addPhone", nil).QRText, home.do("makeFile", map[string]any{"name": "Work laptop"}).Content} {
+	for _, config := range []string{home.do("addPhone", nil).config(), home.do("makeFile", map[string]any{"name": "Work laptop"}).Content} {
 		found := regexp.MustCompile(`PrivateKey = (\S+)`).FindStringSubmatch(config)
 		if found == nil {
 			t.Fatal("no private key in the WireGuard text")

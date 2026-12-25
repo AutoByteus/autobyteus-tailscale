@@ -67,6 +67,17 @@ type Device struct {
 	LastEndpoint *netip.AddrPort `json:"lastEndpoint"`
 	// LastSeenAt is null until the device connects for the first time.
 	LastSeenAt *time.Time `json:"lastSeenAt"`
+	// CodeUntil is until when a phone's latest code waits for it; missing once the phone connected with it.
+	CodeUntil *time.Time `json:"codeUntil,omitempty"`
+}
+
+// Unused says whether the device is a phone that never connected.
+func (d Device) Unused() bool { return d.Kind == KindPhone && d.LastSeenAt == nil }
+
+// Old says whether the device still has something older than what the server would give it now: another address or
+// port than current, or, for a phone, a code before the one that waits for it. An unused phone has nothing yet.
+func (d Device) Old(current string) bool {
+	return !d.Unused() && (d.CodeUntil != nil || (current != "" && d.Knows != current))
 }
 
 // Server is the file of a computer that runs its own VPN.

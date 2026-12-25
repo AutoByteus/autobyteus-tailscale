@@ -22,6 +22,8 @@ func (s *Server) watch() {
 		s.mu.Lock()
 		s.observeLocked()
 		s.dropExpiredLocked()
+		// After the handshakes are noted, so that a phone that has just connected is not taken for an unused one.
+		s.dropEndedPhonesLocked()
 		s.mu.Unlock()
 	}
 }
@@ -42,7 +44,7 @@ func (s *Server) observeLocked() {
 const savedSeen = time.Minute
 
 func (s *Server) noteLocked(peers map[wgkey.Key]tunnel.PeerStatus) {
-	changed := false
+	changed, used := false, false
 	for i := range s.file.Devices {
 		device := &s.file.Devices[i]
 		peer, ok := peers[device.PublicKey]
@@ -55,6 +57,9 @@ func (s *Server) noteLocked(peers map[wgkey.Key]tunnel.PeerStatus) {
 		}
 		if !peer.LastHandshake.IsZero() {
 			s.shook[device.ID] = peer.LastHandshake
+			if device.CodeUntil != nil {
+				device.CodeUntil, changed, used = nil, true, true
+			}
 			if peer.LastHandshake.After(s.seen[device.ID]) {
 				s.seen[device.ID] = peer.LastHandshake
 			}
@@ -68,6 +73,9 @@ func (s *Server) noteLocked(peers map[wgkey.Key]tunnel.PeerStatus) {
 			at := seen.UTC().Truncate(time.Second)
 			device.LastSeenAt, changed = &at, true
 		}
+	}
+	if used {
+		s.forgetChangeLocked()
 	}
 	if changed {
 		s.saveLogged()

@@ -53,7 +53,7 @@ func TestNoPublicAddressUntilOneIsFound(t *testing.T) {
 		t.Fatal(status)
 	}
 	expect(t, home.json("addComputer", nil), `{"refused":"NO_ADDRESS"}`)
-	expect(t, home.json("addPhone", nil), `{"refused":"noAddress"}`)
+	expect(t, home.json("addPhone", nil), `{"refused":"NO_ADDRESS"}`)
 	expect(t, home.json("makeFile", map[string]any{"name": "Work laptop"}), `{"refused":"NO_ADDRESS"}`)
 	outside.set("203.0.113.7")
 	page = untilPage(t, home, 5*time.Second, func(p fields) bool { return p.Address == "203.0.113.7" })
@@ -72,6 +72,9 @@ func TestAnAddressThatChangesByItself(t *testing.T) {
 	laptop := startComputer(t, "Laptop", outside)
 	joins(t, home, laptop)
 	added := home.do("addPhone", nil)
+	pocket := startPhone(t, added.config())
+	eventually(t, 8*time.Second, func() error { _, err := pocket.get("10.94.0.1", time.Second); return err })
+	pocket.tunnel.Close()
 
 	// 127.0.0.2 reaches nothing here: the computer learns the new address over the local one.
 	outside.set("127.0.0.2")
@@ -87,11 +90,19 @@ func TestAnAddressThatChangesByItself(t *testing.T) {
 	})
 	laptop.reaches("10.94.0.1", "Home Mac sees "+page.deviceID("Laptop")+" 10.94.0.2", 20*time.Second)
 
-	// A new code for the phone: no device has the old address any more.
-	home.do("addPhone", map[string]any{"device": added.Device})
-	if page := home.do("page", nil); page.problem() != "" || page.row("Phone") != "new" {
+	// A new code for the phone: it has the old one until it reads this.
+	renewed := home.do("addPhone", map[string]any{"device": added.Device})
+	if page := home.do("page", nil); page.problem() != "addressChanged" || page.row("Phone") != "old" {
 		t.Fatalf("%+v", page)
 	}
+	// The phone reads it. Here the new address reaches nothing, so the test hands it the server's true one.
+	startPhone(t, strings.Replace(renewed.config(), "Endpoint = 127.0.0.2:", "Endpoint = 127.0.0.1:", 1))
+	eventually(t, 10*time.Second, func() error {
+		if page := home.do("page", nil); page.problem() != "" || page.row("Phone") != "connected" {
+			return fmt.Errorf("%q %s", page.problem(), page.row("Phone"))
+		}
+		return nil
+	})
 }
 
 func TestAnotherNetworkAndThePlacement(t *testing.T) {

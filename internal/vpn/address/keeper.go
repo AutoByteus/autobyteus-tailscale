@@ -58,11 +58,11 @@ func Current(server *state.Server) string {
 	return net.JoinHostPort(*server.Address, strconv.Itoa(int(server.Port)))
 }
 
-// AnyOld says whether a device was given another address or port than the present one.
+// AnyOld says whether a device still has something older than the present address, port or code.
 func AnyOld(server *state.Server) bool {
 	current := Current(server)
 	for _, device := range server.Devices {
-		if current != "" && device.Knows != current {
+		if device.Old(current) {
 			return true
 		}
 	}

@@ -3,6 +3,7 @@ package vpnprogram
 import (
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -34,7 +35,8 @@ func looked(t *testing.T, c *computer, outside *surroundings, report func(*compu
 
 var errNotAsked = errors.New("the program did not ask for the public address")
 
-// startedAtHome is a server set up at home, with the address it found there and a phone that was given it.
+// startedAtHome is a server set up at home, with the address it found there and a phone that was given it: one
+// that used its code, since a code nobody used leaves no phone behind.
 func startedAtHome(t *testing.T, outside *surroundings, change ...func(*Config)) *computer {
 	t.Helper()
 	home := startComputer(t, "Home Mac", outside, change...)
@@ -43,7 +45,10 @@ func startedAtHome(t *testing.T, outside *surroundings, change ...func(*Config))
 		t.Fatalf("%+v", page)
 	}
 	time.Sleep(300 * time.Millisecond) // the look that follows the start
-	home.do("addPhone", nil)
+	// The home address reaches nothing here, so the phone is handed the address that does.
+	code := home.do("addPhone", nil).config()
+	startPhone(t, strings.Replace(code, "Endpoint = "+homeAddress+":", "Endpoint = 127.0.0.1:", 1))
+	untilRows(t, home, "Phone:connected")
 	return home
 }
 
@@ -51,7 +56,7 @@ func startedAtHome(t *testing.T, outside *surroundings, change ...func(*Config))
 func kept(t *testing.T, home *computer, problem string) {
 	t.Helper()
 	page := home.do("page", nil)
-	if page.Address != homeAddress || page.problem() != problem || page.row("Phone") != "new" {
+	if page.Address != homeAddress || page.problem() != problem || page.row("Phone") != "connected" {
 		t.Fatalf("want %q and the home address: %+v", problem, page)
 	}
 }

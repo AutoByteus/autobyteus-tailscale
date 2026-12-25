@@ -65,13 +65,7 @@ func (p *program) act(ctx context.Context, action string, raw json.RawMessage) (
 			return running.Phones(), nil
 		}
 		return []server.PhoneState{}, nil
-	case "addPhone":
-		running, _ := p.roles()
-		if running == nil {
-			return nil, vpn.Refuse("notServer")
-		}
-		return running.AddPhone(in.Device)
-	case "addComputer", "makeFile", "remove", "setAddress", "retry", "namePhone":
+	case "addComputer", "addPhone", "makeFile", "remove", "setAddress", "retry", "namePhone":
 		running, _ := p.roles()
 		if running == nil {
 			return nil, vpn.Refuse("NOT_SERVER")
@@ -86,6 +80,8 @@ func (p *program) actOnServer(ctx context.Context, running *server.Server, actio
 	switch action {
 	case "addComputer":
 		return running.NewJoinCode(in.Device)
+	case "addPhone":
+		return running.AddPhone(in.Device)
 	case "makeFile":
 		return running.MakeFile(in.Name, in.Device)
 	case "namePhone":

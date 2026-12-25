@@ -96,12 +96,13 @@ func (s *Server) lastSeenLocked(device state.Device) *time.Time {
 
 // deviceStateLocked is a row's state; the first that fits.
 func (s *Server) deviceStateLocked(device state.Device, now time.Time) string {
-	current := s.currentLocked()
 	until, moving := s.moving[device.ID]
 	switch {
+	case device.Unused():
+		return "new"
 	case moving && now.Before(until):
 		return "moving"
-	case current != "" && device.Knows != current:
+	case device.Old(s.currentLocked()):
 		return "old"
 	case s.lastSeenLocked(device) == nil:
 		return "new"
