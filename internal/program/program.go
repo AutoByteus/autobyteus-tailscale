@@ -76,8 +76,9 @@ func Run(ctx context.Context, config Config, stdin io.Reader, stdout io.Writer) 
 	}()
 
 	channel := control.NewChannel(stdout)
-	go network.Watch(ctx, func(kind string) { channel.Event(kind, nil) })
+	// ready is the first line, once (README, protocol): the watch, which begins with the state as it is, starts after it.
 	channel.Event("ready", map[string]any{"version": config.Version})
+	go network.Watch(ctx, func(kind string) { channel.Event(kind, nil) })
 
 	handle := func(ctx context.Context, action string, input json.RawMessage) (any, error) {
 		switch action {
